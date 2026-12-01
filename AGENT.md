@@ -1,0 +1,12 @@
+Bot WhatsApp (Node 20, ESM) dengan @xbibzlibrary/whatsbibz@2.1.0, qrcode, pino.
+- Entry: index.js (MAIN_FILE default). package.json "type": "module" wajib untuk top-level await import().
+- Port: PORT/SERVER_PORT (10292), HTTP kecil: / (status) dan /qr (qr.png jika ada QR).
+- Env: PAIRING_NUMBER = nomor format 62... (tanpa + dan 0). Belum diisi saat setup awal.
+- Sesi: useMultiFileAuthState('auth'). Jangan hapus kecuali loggedOut / user minta pairing ulang.
+- makeWASocket: version dari fetchLatestWaWebVersion, autoFollowChannel:false, pino silent.
+- Perintah: !ping -> pong. !sticker (caption atau balas video) -> "Sedang membuat sticker..." lalu downloadVideoForSoundSticker + sendVideoAsSoundSticker (5 detik, butuh audio). Gagal -> pesan error.
+- Pesan fromMe hanya diproses di self-chat.
+- Patch: node_modules/@xbibzlibrary/whatsbibz/lib/Utils/sound-sticker.js fps 12 -> 24 (sed). Hilang kalau paket di-install ulang.
+- ffmpeg tersedia di container (/usr/bin/ffmpeg).
+- Warning sharp / fluent-ffmpeg dari library itu opsional, abaikan.
+- Perintah .brat <teks> (atau balas teks): sticker putih, teks hitam, font Arimo (pengganti Arial, karena Arial tidak ada di container). Modul brat.js (opentype.js + sharp, font di node_modules/@fontsource/arimo).
