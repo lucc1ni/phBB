@@ -9,6 +9,7 @@ import { sendSoundSticker } from './sound.js';
 import { makeVBratSticker } from './vbrat.js';
 import { buildStatsReport } from './stats.js';
 import { enhanceImage, cleanupHdFiles } from './hd.js';
+import { isOwner, isRegistered, registerUser, parseRegister } from './registry.js';
 
 const {
   default: makeWASocket,
@@ -97,6 +98,33 @@ async function handleMessage(sock, msg) {
 
   const text = getText(msg);
   const lower = text.toLowerCase();
+
+  // Registrasi: hanya nama dan nomor HP. Owner tidak perlu daftar.
+  const sender = msg.key.fromMe ? sock.user?.id : (msg.key.participant || jid);
+  if (lower === '!daftar' || lower.startsWith('!daftar ')) {
+    if (isOwner(sender)) {
+      await sock.sendMessage(jid, { text: 'Nomor owner tidak perlu didaftarkan.' }, { quoted: msg });
+      return;
+    }
+    if (isRegistered(sender)) {
+      await sock.sendMessage(jid, { text: 'Kamu sudah terdaftar.' }, { quoted: msg });
+      return;
+    }
+    const data = parseRegister(text.slice(7));
+    if (!data) {
+      await sock.sendMessage(jid, { text: 'Format salah. Contoh:\n!daftar Budi Santoso | 081234567890' }, { quoted: msg });
+      return;
+    }
+    registerUser(sender, data);
+    await sock.sendMessage(jid, { text: `Pendaftaran berhasil, ${data.name}. Sekarang kamu bisa memakai perintah bot. Ketik !ping untuk tes.` }, { quoted: msg });
+    return;
+  }
+
+  // Perintah hanya untuk owner dan pengguna yang sudah terdaftar
+  if (lower.startsWith('!') && !isOwner(sender) && !isRegistered(sender)) {
+    await sock.sendMessage(jid, { text: 'Kamu belum terdaftar. Daftar dulu dengan:\n!daftar Nama | 081234567890' }, { quoted: msg });
+    return;
+  }
 
   if (lower === '!ping') {
     await sock.sendMessage(jid, { text: 'pong' }, { quoted: msg });

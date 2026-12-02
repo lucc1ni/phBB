@@ -22,3 +22,5 @@ Bot WhatsApp (Node 20, ESM) dengan @xbibzlibrary/whatsbibz@2.1.0, qrcode, pino, 
 - getImageTarget(msg) di stc.js dipakai !stc dan !hd (foto langsung atau reply).
 - Emoji di !brat dan !vbrat: modul emoji.js (measure, renderRun). Emoji digambar sebagai PNG 64px dari paket emoji-datasource-twitter (dependency, file node_modules/emoji-datasource-twitter/img/twitter/64/<hex>.png, fe0f dibuang jika file tidak ada). Teks biasa tetap path dari font Arimo. Emoji tanpa gambar dilewati sebagai teks.
 - Jangan pasang @twemoji/svg: versi 15.0 tidak punya 🫩.
+- Registrasi: registry.js. Pengguna wajib !daftar Nama | 08xxxxxxxxxx sebelum memakai perintah (!). Data di users.json (folder panel), key = nomor tanpa @. Owner 6282281602325 dilewatkan (isOwner). Pengirim dihitung dari participant (grup) atau remoteJid; fromMe pakai sock.user.id.
+- Gate registrasi ada di handleMessage (index.js) sebelum semua perintah. Pesan tanpa "!" tidak dibalas.
