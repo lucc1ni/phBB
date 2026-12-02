@@ -1,12 +1,24 @@
-Bot WhatsApp (Node 20, ESM) dengan @xbibzlibrary/whatsbibz@2.1.0, qrcode, pino.
+Bot WhatsApp (Node 20, ESM) dengan @xbibzlibrary/whatsbibz@2.1.0, qrcode, pino, sharp, opentype.js, @fontsource/arimo.
 - Entry: index.js (MAIN_FILE default). package.json "type": "module" wajib untuk top-level await import().
 - Port: PORT/SERVER_PORT (10292), HTTP kecil: / (status) dan /qr (qr.png jika ada QR).
-- Env: PAIRING_NUMBER = nomor format 62... (tanpa + dan 0). Belum diisi saat setup awal.
+- Env: .env dimuat index.js lewat process.loadEnvFile. PAIRING_NUMBER = nomor format 62... (tanpa + dan 0), belum diisi. UPSCALE_API_KEY tersimpan, belum dipakai.
 - Sesi: useMultiFileAuthState('auth'). Jangan hapus kecuali loggedOut / user minta pairing ulang.
 - makeWASocket: version dari fetchLatestWaWebVersion, autoFollowChannel:false, pino silent.
-- Perintah: !ping -> pong. !sticker (caption atau balas video) -> "Sedang membuat sticker..." lalu downloadVideoForSoundSticker + sendVideoAsSoundSticker (5 detik, butuh audio). Gagal -> pesan error.
+- Perintah: !ping -> pong. .brat <teks> (atau balas teks): stiker putih, teks hitam, font Arimo, modul brat.js. !stc: stiker dari foto (caption atau balas), modul stc.js. !sticker (caption atau balas video, 5 detik, wajib audio): sound.js sendSoundSticker, memakai convertVideoToSoundSticker dari library + watermark.
 - Pesan fromMe hanya diproses di self-chat.
 - Patch: node_modules/@xbibzlibrary/whatsbibz/lib/Utils/sound-sticker.js fps 12 -> 24 (sed). Hilang kalau paket di-install ulang.
-- ffmpeg tersedia di container (/usr/bin/ffmpeg).
-- Warning sharp / fluent-ffmpeg dari library itu opsional, abaikan.
-- Perintah .brat <teks> (atau balas teks): sticker putih, teks hitam, font Arimo (pengganti Arial, karena Arial tidak ada di container). Modul brat.js (opentype.js + sharp, font di node_modules/@fontsource/arimo).
+- ffmpeg tersedia di container (/usr/bin/ffmpeg). Warning fluent-ffmpeg dari library opsional, abaikan.
+- Watermark "@p1staworld" ada di semua stiker (.brat, !stc, !sticker). Ditulis lewat stickermeta.js (chunk EXIF WebP: sticker-pack-name/publisher).
+- Fitur !quotes sudah dihapus (quotes.js dihapus). AI_API_KEY masih di .env, tidak dipakai.
+- Upscale foto TIDAK ADA di library whatsbibz 2.1.0. Perlu layanan eksternal, provider belum ditentukan.
+- AI_API_KEY sudah dihapus dari .env (fitur !quotes dihapus, tidak dipakai lagi).
+- Perintah !mqr <teks> (atau balas teks): membuat QR 500x500 PNG memakai paket qrcode, dikirim sebagai gambar. Maks 1000 karakter.
+- Perintah .brat sudah diganti jadi !brat (dulu .brat). Modul brat.js.
+- Perintah !vbrat <teks>: sama seperti !brat tapi stiker animasi (WebP bergerak, kata muncul satu per satu dengan fade-in, ~3 detik, loop). Modul vbrat.js: frame dari sharp (SVG) dipipe ke ffmpeg libwebp_anim. brat.js mengekspor loadFont dan layout untuk vbrat.js.
+- Perintah !stats: laporan status panel (server ON, status WhatsApp, lama bot berjalan, RAM dari cgroup, CPU dari cgroup cpu.stat, penyimpanan = ukuran folder proyek vs 1536 MB). Modul stats.js (buildStatsReport). Dikirim sebagai pesan dengan tombol quick_reply "Perbarui" (id !stats) lewat interactiveButtons. buttonId() di index.js membaca tekanan tombol sebagai teks.
+- waOpen di index.js diatur di connection.update (open/close) untuk status WhatsApp.
+- Perintah !hd: meningkatkan foto (bukan video) tanpa AI, modul hd.js. enhanceBuffer: rotasi EXIF, upscale 2x Lanczos3 (maks sisi 4096), sharpen, saturasi 1.05, normalise, JPEG q95 4:4:4. Dikirim sebagai dokumen (WhatsApp tidak memperkecil). Batas input 10 MB.
+- Hasil !hd disimpan di folder hd-temp/, dibersihkan cleanupHdFiles() saat start dan tiap jam (hapus file lebih tua dari 24 jam berdasarkan mtime).
+- getImageTarget(msg) di stc.js dipakai !stc dan !hd (foto langsung atau reply).
+- Emoji di !brat dan !vbrat: modul emoji.js (measure, renderRun). Emoji digambar sebagai PNG 64px dari paket emoji-datasource-twitter (dependency, file node_modules/emoji-datasource-twitter/img/twitter/64/<hex>.png, fe0f dibuang jika file tidak ada). Teks biasa tetap path dari font Arimo. Emoji tanpa gambar dilewati sebagai teks.
+- Jangan pasang @twemoji/svg: versi 15.0 tidak punya 🫩.

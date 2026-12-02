@@ -1,7 +1,14 @@
 import http from 'node:http';
 import { existsSync, createReadStream } from 'node:fs';
+
+// Muat .env (AI_API_KEY, PAIRING_NUMBER, dll), tanpa paket dotenv
+try { process.loadEnvFile('.env'); } catch {}
 import { makeBratSticker } from './brat.js';
 import { makeStickerFromImage } from './stc.js';
+import { sendSoundSticker } from './sound.js';
+import { makeVBratSticker } from './vbrat.js';
+import { buildStatsReport } from './stats.js';
+import { enhanceImage, cleanupHdFiles } from './hd.js';
 
 const {
   default: makeWASocket,
@@ -9,7 +16,6 @@ const {
   DisconnectReason,
   fetchLatestWaWebVersion,
   downloadVideoForSoundSticker,
-  sendVideoAsSoundSticker,
 } = await import('@xbibzlibrary/whatsbibz');
 const { default: pino } = await import('pino');
 const { default: QRCode } = await import('qrcode');
@@ -17,6 +23,7 @@ const { default: QRCode } = await import('qrcode');
 const log = pino({ level: 'info' });
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
 const PAIRING_NUMBER = (process.env.PAIRING_NUMBER || '').replace(/\D/g, '');
+let waOpen = false; // status koneksi WhatsApp untuk !stats
 
 process.on('unhandledRejection', (e) => log.error({ err: e?.message }, 'unhandledRejection'));
 
@@ -67,9 +74,19 @@ function isSelfChat(sock, msg) {
   return !!msg.key.fromMe && (base === me || (!!meLid && base === meLid));
 }
 
+// Id tombol yang ditekan (quick_reply), dibaca sebagai teks perintah
+function buttonId(m) {
+  if (m.buttonsResponseMessage?.selectedButtonId) return m.buttonsResponseMessage.selectedButtonId;
+  try {
+    return JSON.parse(m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson || '{}').id || '';
+  } catch {
+    return '';
+  }
+}
+
 function getText(msg) {
   const m = msg.message || {};
-  return (m.conversation || m.extendedTextMessage?.text || m.videoMessage?.caption || m.imageMessage?.caption || '').trim();
+  return (m.conversation || m.extendedTextMessage?.text || m.videoMessage?.caption || m.imageMessage?.caption || buttonId(m) || '').trim();
 }
 
 async function handleMessage(sock, msg) {
@@ -83,6 +100,43 @@ async function handleMessage(sock, msg) {
 
   if (lower === '!ping') {
     await sock.sendMessage(jid, { text: 'pong' }, { quoted: msg });
+    return;
+  }
+
+  if (lower === '!stats') {
+    try {
+      const report = await buildStatsReport({ waConnected: waOpen });
+      await sock.sendMessage(jid, {
+        text: report,
+        footer: '@p1staworld',
+        interactiveButtons: [{ name: 'quick_reply', buttonParamsJson: { display_text: '🔄 Perbarui', id: '!stats' } }],
+      }, { quoted: msg });
+    } catch (err) {
+      log.error({ err: err?.message }, 'gagal membuat stats');
+      await sock.sendMessage(jid, { text: 'Gagal mengambil status panel.' }, { quoted: msg });
+    }
+    return;
+  }
+
+  if (lower === '!hd') {
+    await sock.sendMessage(jid, { text: 'Sedang meningkatkan kualitas foto...' }, { quoted: msg });
+    try {
+      const out = await enhanceImage(msg);
+      await sock.sendMessage(jid, {
+        document: out.buffer,
+        mimetype: 'image/jpeg',
+        fileName: out.fileName,
+        caption: `✨ HD: ${out.width}x${out.height} px (asal ${out.srcWidth}x${out.srcHeight} px)\nFile dikirim sebagai dokumen agar resolusi tidak diperkecil WhatsApp. File di panel dihapus otomatis setelah 24 jam.`,
+      }, { quoted: msg });
+    } catch (err) {
+      log.error({ err: err?.message }, 'gagal membuat hd');
+      const text = err?.message === 'NO_IMAGE'
+        ? 'Kirim foto dengan caption !hd, atau balas sebuah foto dengan !hd.'
+        : err?.message === 'TOO_LARGE'
+          ? 'Foto terlalu besar (maks 10 MB).'
+          : 'Gagal meningkatkan kualitas foto.';
+      await sock.sendMessage(jid, { text }, { quoted: msg });
+    }
     return;
   }
 
@@ -100,12 +154,12 @@ async function handleMessage(sock, msg) {
     return;
   }
 
-  if (lower === '.brat' || lower.startsWith('.brat ')) {
+  if (lower === '!brat' || lower.startsWith('!brat ')) {
     const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
     const quotedText = quoted?.conversation || quoted?.extendedTextMessage?.text || '';
-    const arg = (text.slice(5).trim() || quotedText.trim()).slice(0, 200);
+    const arg = (text.slice(6).trim() || quotedText.trim()).slice(0, 200);
     if (!arg) {
-      await sock.sendMessage(jid, { text: 'Tulis teksnya, contoh: .brat halo dunia' }, { quoted: msg });
+      await sock.sendMessage(jid, { text: 'Tulis teksnya, contoh: !brat halo dunia' }, { quoted: msg });
       return;
     }
     try {
@@ -118,11 +172,47 @@ async function handleMessage(sock, msg) {
     return;
   }
 
+  if (lower === '!vbrat' || lower.startsWith('!vbrat ')) {
+    const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    const quotedText = quoted?.conversation || quoted?.extendedTextMessage?.text || '';
+    const arg = (text.slice(6).trim() || quotedText.trim()).slice(0, 200);
+    if (!arg) {
+      await sock.sendMessage(jid, { text: 'Tulis teksnya, contoh: !vbrat halo dunia' }, { quoted: msg });
+      return;
+    }
+    try {
+      const webp = await makeVBratSticker(arg);
+      await sock.sendMessage(jid, { sticker: webp }, { quoted: msg });
+    } catch (err) {
+      log.error({ err: err?.message }, 'gagal membuat vbrat');
+      await sock.sendMessage(jid, { text: 'Gagal membuat sticker vbrat.' }, { quoted: msg });
+    }
+    return;
+  }
+
+  if (lower === '!mqr' || lower.startsWith('!mqr ')) {
+    const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    const quotedText = quoted?.conversation || quoted?.extendedTextMessage?.text || '';
+    const arg = (text.slice(4).trim() || quotedText.trim()).slice(0, 1000);
+    if (!arg) {
+      await sock.sendMessage(jid, { text: 'Tulis teksnya, contoh: !mqr https://p1sta.world' }, { quoted: msg });
+      return;
+    }
+    try {
+      const png = await QRCode.toBuffer(arg, { width: 500, margin: 2, type: 'png', errorCorrectionLevel: 'M' });
+      await sock.sendMessage(jid, { image: png, mimetype: 'image/png' }, { quoted: msg });
+    } catch (err) {
+      log.error({ err: err?.message }, 'gagal membuat QR');
+      await sock.sendMessage(jid, { text: 'Gagal membuat QR.' }, { quoted: msg });
+    }
+    return;
+  }
+
   if (lower === '!sticker' || lower.startsWith('!sticker ')) {
     await sock.sendMessage(jid, { text: 'Sedang membuat sticker...' }, { quoted: msg });
     try {
       const video = await downloadVideoForSoundSticker(msg, { mediaHost: sock.getMediaHost?.() });
-      await sendVideoAsSoundSticker(sock, jid, video, { quoted: msg, startSeconds: 0 });
+      await sendSoundSticker(sock, jid, video, msg);
     } catch (err) {
       log.error({ code: err?.code, err: err?.message }, 'gagal membuat sound sticker');
       const reason = ERR_TEXT[err?.code] || err?.message || 'error tidak diketahui';
@@ -176,8 +266,12 @@ async function startSocket() {
       await QRCode.toFile('qr.png', qr, { scale: 8 });
       log.info('QR disimpan sebagai qr.png, buka /qr di port panel');
     }
-    if (connection === 'open') log.info('Bot tersambung ke WhatsApp');
+    if (connection === 'open') {
+      waOpen = true;
+      log.info('Bot tersambung ke WhatsApp');
+    }
     if (connection === 'close') {
+      waOpen = false;
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
         log.error('Perangkat dikeluarkan dari WhatsApp (loggedOut). Sesi auth perlu pairing ulang.');
@@ -200,5 +294,9 @@ async function startSocket() {
     }
   });
 }
+
+// Bersihkan file !hd yang lebih tua dari 24 jam, saat start dan tiap jam
+cleanupHdFiles().catch((e) => log.error({ err: e?.message }, 'gagal bersihkan hd-temp'));
+setInterval(() => cleanupHdFiles().catch((e) => log.error({ err: e?.message }, 'gagal bersihkan hd-temp')), 60 * 60 * 1000);
 
 startSocket().catch((e) => log.error({ err: e?.message }, 'gagal start'));
