@@ -1,146 +1,122 @@
-const {
-  default: makeWASocket,
+// Entry point bot WhatsApp (Baileys). Jalankan: node index.js (MAIN_FILE)
+try { process.loadEnvFile('.env'); } catch {}
+import http from 'node:http';
+import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
-  makeCacheableSignalKeyStore
-} = require("@whiskeysockets/baileys");
-const { Boom } = require("@hapi/boom");
-const pino = require("pino");
-const readline = require("readline");
-const config = require("./config");
+  makeCacheableSignalKeyStore,
+} from '@whiskeysockets/baileys';
+import pino from 'pino';
+import QRCode from 'qrcode';
+import { config } from './config.js';
+import { handle } from './handler.js';
+import { log, uptime } from './lib/utils.js';
 
-const logger = pino({ level: "silent" });
+const silent = pino({ level: 'silent' });
+let waOpen = false;
+let reconnectTimer = null;
+let latestQr = null;
 
-async function startBot() {
-  const { state, saveCreds } = await useMultiFileAuthState("./session");
-  const { version } = await fetchLatestBaileysVersion();
+process.on('unhandledRejection', (e) => log.error('unhandledRejection:', e?.stack || e));
+process.on('uncaughtException', (e) => log.error('uncaughtException:', e?.stack || e));
+
+// Halaman status kecil di port panel
+// /qr = halaman scan QR (refresh otomatis), /qr.png = gambar QR
+http.createServer(async (req, res) => {
+  const route = new URL(req.url, 'http://localhost').pathname;
+  try {
+    if (route === '/qr' || route === '/qr.png') {
+      const html = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
+      if (waOpen) {
+        res.writeHead(200, html);
+        return res.end('<p style="font-family:sans-serif">Sudah tersambung ke WhatsApp.</p>');
+      }
+      if (!latestQr) {
+        res.writeHead(200, html);
+        return res.end('<p style="font-family:sans-serif">QR belum tersedia, tunggu beberapa detik lalu refresh.</p>');
+      }
+      const png = await QRCode.toBuffer(latestQr, { width: 512, margin: 2 });
+      if (route === '/qr.png') {
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+        return res.end(png);
+      }
+      res.writeHead(200, html);
+      return res.end(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>Login QR</title><body style="font-family:sans-serif;text-align:center"><h3>Scan QR di WhatsApp > Perangkat tertaut > Tautkan perangkat</h3><img src="/qr.png?t=${Date.now()}" width="512" height="512"><p>Halaman refresh otomatis tiap 5 detik.</p></body>`);
+    }
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(`${config.botName} aktif\nWhatsApp: ${waOpen ? 'tersambung' : 'belum tersambung'}\nUptime: ${uptime()}`);
+  } catch (e) {
+    log.error('http:', e?.message);
+    res.writeHead(500, { 'Content-Type': 'text/plain' });
+    res.end('error');
+  }
+}).listen(config.port, '0.0.0.0', () => log.info(`HTTP aktif di 0.0.0.0:${config.port}`));
+
+async function start() {
+  const { state, saveCreds } = await useMultiFileAuthState(config.sessionDir);
+  const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+  log.info('versi WA Web:', version ? version.join('.') : 'bawaan library');
 
   const sock = makeWASocket({
     version,
-    logger,
-    printQRInTerminal: !config.usePairingCode,
-    auth: {
-      creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, logger),
-    },
-    browser: ["Ubuntu", "Chrome", "20.0.04"],
+    auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, silent) },
+    logger: silent,
+    browser: ['Ubuntu', 'Chrome', '20.0.04'],
+    autoFollowChannel: false,
+    markOnlineOnConnect: false,
   });
 
-  // Fitur Pairing Code untuk memudahkan login di Console Kiospanel
-  if (config.usePairingCode && !sock.authState.creds.registered) {
-    const phoneNumber = config.phoneNumber.replace(/[^0-9]/g, "");
-    if (!phoneNumber || phoneNumber === "6281234567890") {
-      console.log("[PERINGATAN] Harap isi nomor bot di file config.js terlebih dahulu!");
+  sock.ev.on('creds.update', saveCreds);
+
+  // Login dengan kode pairing (isi PAIRING_NUMBER format 62..., lalu restart)
+  if (!state.creds.registered) {
+    if (!config.pairingNumber) {
+      log.warn('Belum login. Buka /qr di port panel untuk scan QR.');
     } else {
       setTimeout(async () => {
         try {
-          let code = await sock.requestPairingCode(phoneNumber);
-          code = code?.match(/.{1,4}/g)?.join("-") || code;
-          console.log(`\n========================================`);
-          console.log(`KODE PAIRING WA KAMU : ${code}`);
-          console.log(`Masukkan kode ini di WA > Perangkat Tertaut`);
-          console.log(`========================================\n`);
-        } catch (err) {
-          console.error("Gagal meminta pairing code:", err);
+          const code = await sock.requestPairingCode(config.pairingNumber);
+          log.info(`KODE PAIRING: ${code} (WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon)`);
+        } catch (e) {
+          log.error('gagal minta kode pairing:', e?.message);
         }
       }, 3000);
     }
   }
 
-  sock.ev.on("creds.update", saveCreds);
-
-  sock.ev.on("connection.update", (update) => {
-    const { connection, lastDisconnect } = update;
-    if (connection === "close") {
-      const statusCode = new Boom(lastDisconnect?.error)?.output?.statusCode;
-      const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-      console.log(`Koneksi terputus (Kode: ${statusCode}). Menyambung ulang: ${shouldReconnect}`);
-      if (shouldReconnect) {
-        startBot();
-      } else {
-        console.log("Sesi logout. Hapus folder 'session' lalu jalankan ulang untuk login kembali.");
+  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+    if (qr) {
+      latestQr = qr;
+      log.info('QR siap, buka /qr di port panel untuk scan');
+    }
+    if (connection === 'open') {
+      waOpen = true;
+      latestQr = null;
+      log.info('Bot tersambung ke WhatsApp');
+    }
+    if (connection === 'close') {
+      waOpen = false;
+      const code = lastDisconnect?.error?.output?.statusCode;
+      if (code === DisconnectReason.loggedOut) {
+        log.error('Perangkat dikeluarkan dari WhatsApp. Hapus folder sesi lalu pairing ulang.');
+        return;
       }
-    } else if (connection === "open") {
-      console.log(`\n[BERHASIL] ${config.botName} sudah online dan terhubung ke WhatsApp!\n`);
+      if (reconnectTimer) return;
+      log.warn('Koneksi putus, sambung ulang dalam 3 detik. Kode:', code);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        start().catch((e) => log.error('gagal sambung ulang:', e?.message));
+      }, 3000);
     }
   });
 
-  sock.ev.on("messages.upsert", async ({ messages, type }) => {
-    if (type !== "notify") return;
-    const msg = messages[0];
-    if (!msg.message || msg.key.fromMe) return;
-
-    const from = msg.key.remoteJid;
-    const isGroup = from.endsWith("@g.us");
-    const sender = isGroup ? msg.key.participant : from;
-
-    const body =
-      msg.message.conversation ||
-      msg.message.extendedTextMessage?.text ||
-      msg.message.imageMessage?.caption ||
-      msg.message.videoMessage?.caption ||
-      "";
-
-    if (!body.startsWith(config.prefix)) return;
-
-    const args = body.slice(config.prefix.length).trim().split(/ +/);
-    const command = args.shift().toLowerCase();
-    const text = args.join(" ");
-
-    console.log(`[CMD] ${command} dari ${sender}`);
-
-    switch (command) {
-      case "menu":
-      case "help": {
-        const menuText =
-          `*${config.botName}*\n` +
-          `Halo! Berikut daftar perintah dasar yang tersedia:\n\n` +
-          `• *${config.prefix}menu* - Menampilkan daftar perintah\n` +
-          `• *${config.prefix}ping* - Cek status & kecepatan respon bot\n` +
-          `• *${config.prefix}info* - Informasi bot & server\n` +
-          `• *${config.prefix}echo [teks]* - Mengulang pesan teks kamu\n\n` +
-          `_Script siap dikembangkan di Kiospanel._`;
-        await sock.sendMessage(from, { text: menuText }, { quoted: msg });
-        break;
-      }
-
-      case "ping": {
-        const start = Date.now();
-        await sock.sendMessage(from, { text: "Pinging..." }, { quoted: msg });
-        const latency = Date.now() - start;
-        await sock.sendMessage(from, { text: `Pong! Kecepatan respon: *${latency} ms*` });
-        break;
-      }
-
-      case "info": {
-        const uptime = process.uptime();
-        const hours = Math.floor(uptime / 3600);
-        const minutes = Math.floor((uptime % 3600) / 60);
-        const seconds = Math.floor(uptime % 60);
-        const infoText =
-          `*INFO BOT*\n` +
-          `• Nama: ${config.botName}\n` +
-          `• Prefix: ${config.prefix}\n` +
-          `• Uptime: ${hours}j ${minutes}m ${seconds}d\n` +
-          `• Node.js: ${process.version}`;
-        await sock.sendMessage(from, { text: infoText }, { quoted: msg });
-        break;
-      }
-
-      case "echo": {
-        if (!text) {
-          await sock.sendMessage(from, { text: `Contoh penggunaan: *${config.prefix}echo Halo dunia*` }, { quoted: msg });
-          break;
-        }
-        await sock.sendMessage(from, { text }, { quoted: msg });
-        break;
-      }
-
-      default:
-        break;
+  sock.ev.on('messages.upsert', ({ messages, type }) => {
+    if (type !== 'notify') return;
+    for (const msg of messages) {
+      handle(sock, msg).catch((e) => log.error('handler:', e?.stack || e));
     }
   });
 }
 
-startBot();
+start().catch((e) => log.error('gagal start:', e?.stack || e));
