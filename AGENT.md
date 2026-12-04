@@ -21,3 +21,11 @@ Catatan:
 - Fitur media (stiker, meme, vn, downloader Instagram/TikTok, tempmail) belum semuanya diuji dari chat WhatsApp nyata.
 - Baileys tidak resmi: nomor bisa dibatasi WhatsApp kalau terlalu banyak pesan.
 - Info API (lib/info.js): getWiki (id.wikipedia REST summary, perintah !wiki) dan shortenUrl (TinyURL, perintah !short). is.gd diblokir Cloudflare dari IP panel, jangan dipakai.
+- Efek mengetik: showTyping() di handler.js (presence composing + jeda acak 0,9–1,8 detik) sebelum switch perintah, dan 1,2–2,5 detik untuk tag AI.
+- Blackjack (lib/blackjack.js): !bj <jumlah> (10-5000, default 100), !hit, !stand, !double. Blackjack alami 3:2, menang 1:1, seri kembali, dealer ambil sampai 17. Game aktif kedaluwarsa 5 menit, taruhan hangus. Satu game per pengguna. Dek baru tiap game.
+- Ekonomi (lib/economy.js): saldo awal 1000, !saldo, !klaim (500 sekali sehari WIB), !tukar <nomor> menambah batas perintah harian sampai reset WIB. Data di blackjack.json (players dan games, bukan memori). Harga dan promo di prices.json, berlaku tanpa restart.
+- Limit harian memakai dailyMax(who) = config.dailyLimit + tambahan tukar, maksimal maksPerHari (100). Perintah bj, hit, stand, double, saldo, klaim, tukar tidak kena limit harian (NO_DAILY_LIMIT di handler.js), hanya cooldown.
+- Info gratis tanpa API key (lib/freeapi.js): !gempa (BMKG), !sholat <kota> (Aladhan, method 20 Kemenag), !kurs [jumlah] [dari] [ke] (open.er-api), !arti <kata> (dictionaryapi.dev, Inggris saja), !quote (zenquotes), !kucing / !anjing (TheCatAPI, dog.ceo, dikirim sebagai gambar), !iss (wheretheiss.at), !libur [tahun] (Nager.Date, hari libur ID).
+- Endpoint yang gagal dari panel: api.quotable.io dan api.open-notify.org (tidak bisa diakses). Kamus Indonesia tidak ada di dictionaryapi.dev.
+- Fitur API gratis lanjutan (lib/funapi.js): !fakta, !trivia dan !jawab <A-D> (state per chat di memori, 60 detik), !terjemah <kode> <teks> (MyMemory), !quran <surat> [ayat|awal-akhir] (equran.id), !meme (meme-api, tanpa NSFW), !resep (TheMealDB, Inggris), !lirik <artis> | <judul> (lyrics.ovh), !btc (CoinGecko IDR dan USD), !qr <teks> (qrserver, dikirim gambar), !tebak <nama> (agify, genderize, nationalize).
+- !kodepos tidak dibuat: zippopotam mengembalikan kosong untuk kode pos Indonesia.

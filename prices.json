@@ -1,0 +1,23 @@
+{
+  "ekonomi": {
+    "saldoAwal": 1000,
+    "klaimHarian": 500
+  },
+  "blackjack": {
+    "taruhanMin": 10,
+    "taruhanMax": 5000,
+    "taruhanDefault": 100,
+    "timeoutMenit": 5
+  },
+  "paket": [
+    { "id": 1, "nama": "Mini Boost", "tambahan": 3, "harga": 150 },
+    { "id": 2, "nama": "Starter", "tambahan": 5, "harga": 200 },
+    { "id": 3, "nama": "Hemat", "tambahan": 10, "harga": 350 },
+    { "id": 4, "nama": "Pro", "tambahan": 20, "harga": 600 },
+    { "id": 5, "nama": "Sultan", "tambahan": 40, "harga": 1000 },
+    { "id": 6, "nama": "Legend", "tambahan": 80, "harga": 1800 },
+    { "id": 7, "nama": "Dewa", "tambahan": 150, "harga": 3000 }
+  ],
+  "promo": { "aktif": false, "diskonPersen": 20, "label": "Promo Akhir Pekan" },
+  "maksPerHari": 100
+}

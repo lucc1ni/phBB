@@ -15,7 +15,14 @@ import os from 'node:os';
 import { getSettings, setMode, banUser, unbanUser, isBanned } from './lib/settings.js';
 import { getWeather } from './lib/weather.js';
 import { getWiki, shortenUrl } from './lib/info.js';
-import { takeDaily } from './lib/limit.js';
+import { takeDaily, recordCmd, statsToday } from './lib/limit.js';
+import { bjStart, bjHit, bjStand, bjDouble } from './lib/blackjack.js';
+import { saldoText, klaim, tukar, dailyMax } from './lib/economy.js';
+import { gempa, sholat, kurs, arti, quote, kucing, anjing, iss, libur } from './lib/freeapi.js';
+import { fakta, trivia, jawab, terjemah, quran, meme, resep, lirik, btc, qrUrl, tebak } from './lib/funapi.js';
+
+// Perintah blackjack dan koin tidak kena limit harian, hanya cooldown
+const NO_DAILY_LIMIT = ['bj', 'hit', 'stand', 'double', 'saldo', 'klaim', 'tukar'];
 import { askAi } from './lib/ai.js';
 
 const num = (id = '') => id.split('@')[0].split(':')[0];
@@ -59,6 +66,38 @@ const MENU = `╭━━━━━━━━━━━━━━━━━━━━╮
 │ ◦ ${config.prefix}tempmail  _email sementara_
 │ ◦ ${config.prefix}daftar Nama | 08xxx  _registrasi_
 │ ◦ @bot <pertanyaan>  _tanya AI_
+└──────────────
+
+┌─ 🃏 *BLACKJACK*
+│ ◦ ${config.prefix}bj <jumlah>  _main, taruhan 10-5.000_
+│ ◦ ${config.prefix}hit  _ambil kartu_
+│ ◦ ${config.prefix}stand  _berhenti_
+│ ◦ ${config.prefix}double  _gandakan taruhan_
+│ ◦ ${config.prefix}saldo  _cek koin_
+│ ◦ ${config.prefix}klaim  _500 koin tiap hari_
+│ ◦ ${config.prefix}tukar  _koin jadi tambahan perintah_
+└──────────────
+
+┌─ 🌍 *INFO & HIBURAN*
+│ ◦ ${config.prefix}gempa  _gempa terkini BMKG_
+│ ◦ ${config.prefix}sholat <kota>  _jadwal sholat_
+│ ◦ ${config.prefix}kurs <jumlah> <dari> <ke>  _kurs mata uang_
+│ ◦ ${config.prefix}arti <kata>  _arti (Inggris)_
+│ ◦ ${config.prefix}quote  _kutipan acak_
+│ ◦ ${config.prefix}kucing / ${config.prefix}anjing  _gambar acak_
+│ ◦ ${config.prefix}iss  _posisi ISS_
+│ ◦ ${config.prefix}libur [tahun]  _libur nasional_
+│ ◦ ${config.prefix}fakta  _fakta unik (Inggris)_
+│ ◦ ${config.prefix}trivia  _kuis pilihan ganda_
+│ ◦ ${config.prefix}jawab <A/B/C/D>  _jawab trivia_
+│ ◦ ${config.prefix}terjemah <kode> <teks>  _terjemah_
+│ ◦ ${config.prefix}quran <surat> [ayat]  _ayat Al-Quran_
+│ ◦ ${config.prefix}meme  _meme acak_
+│ ◦ ${config.prefix}resep  _resep acak (Inggris)_
+│ ◦ ${config.prefix}lirik <artis> | <judul>  _lirik lagu_
+│ ◦ ${config.prefix}btc  _harga Bitcoin_
+│ ◦ ${config.prefix}qr <teks>  _buat QR code_
+│ ◦ ${config.prefix}tebak <nama>  _tebak umur & gender_
 └──────────────
 
 ┌─ 🎨 *STIKER*
@@ -105,6 +144,9 @@ const ERR = {
   AI_NOT_CONFIGURED: 'Fitur AI belum diatur. Owner perlu mengisi GROQ_API_KEY di .env.',
   AI_BUSY: 'Fitur AI sedang sibuk, coba lagi sebentar lagi.',
   AI_FAILED: 'Fitur AI sedang bermasalah, coba lagi nanti.',
+  API_FAILED: 'Layanan info sedang bermasalah, coba lagi nanti.',
+  WORD_NOT_FOUND: 'Kata tidak ditemukan di kamus bahasa Inggris.',
+  LYRICS_NOT_FOUND: 'Lirik tidak ditemukan. Cek lagi nama artis dan judulnya.',
   MUSIC_NOT_FOUND: 'Lagu tidak ditemukan atau tidak bisa diunduh. Coba judul lain, tambahkan nama artis.',
 };
 
@@ -115,8 +157,8 @@ async function aiAnswer(sock, jid, msg, who, owner, body) {
   if (!owner) {
     const wait = checkCooldown(who, config.cooldownMs);
     if (wait) return reply(sock, jid, msg, { text: `Tunggu ${wait} detik sebelum bertanya lagi.` });
-    if (!takeDaily(who, config.dailyLimit)) {
-      return reply(sock, jid, msg, { text: `Limit harian kamu (${config.dailyLimit} perintah) sudah habis. Coba lagi besok.` });
+    if (!takeDaily(who, dailyMax(who))) {
+      return reply(sock, jid, msg, { text: `Limit harian kamu (${dailyMax(who)} perintah) sudah habis. Coba lagi besok.` });
     }
   }
   const answer = await askAi(question);
@@ -125,6 +167,13 @@ async function aiAnswer(sock, jid, msg, who, owner, body) {
 
 async function reply(sock, jid, msg, content) {
   return sock.sendMessage(jid, content, { quoted: msg });
+}
+
+// Tampilkan "sedang mengetik..." dan beri jeda acak sebelum bot membalas, biar terasa hidup
+async function showTyping(sock, jid, minMs = 900, maxMs = 1800) {
+  try { await sock.sendPresenceUpdate('composing', jid); } catch {}
+  const ms = minMs + Math.floor(Math.random() * (maxMs - minMs));
+  await new Promise((r) => setTimeout(r, ms));
 }
 
 // Unduh media input dengan cek ukuran. kinds = jenis pesan yang diterima.
@@ -192,6 +241,7 @@ export async function handle(sock, msg) {
     // Tag bot dari pengguna yang belum daftar diabaikan diam-diam (agar grup tidak penuh pesan)
     if (!isCmd) {
       if (!owner && !isRegistered(who)) return;
+      await showTyping(sock, jid, 1200, 2500);
       return aiAnswer(sock, jid, msg, who, owner, body);
     }
     if (!owner && !isRegistered(who)) {
@@ -202,11 +252,13 @@ export async function handle(sock, msg) {
     if (!owner) {
       const wait = checkCooldown(who, config.cooldownMs);
       if (wait) return reply(sock, jid, msg, { text: `Tunggu ${wait} detik sebelum perintah berikutnya.` });
-      if (!takeDaily(who, config.dailyLimit)) {
-        return reply(sock, jid, msg, { text: `Limit harian kamu (${config.dailyLimit} perintah) sudah habis. Coba lagi besok.` });
+      if (!NO_DAILY_LIMIT.includes(cmd) && !takeDaily(who, dailyMax(who))) {
+        return reply(sock, jid, msg, { text: `Limit harian kamu (${dailyMax(who)} perintah) sudah habis. Coba lagi besok.` });
       }
     }
 
+    recordCmd(cmd, who);
+    await showTyping(sock, jid);
     switch (cmd) {
       case 'menu':
       case 'help':
@@ -307,6 +359,112 @@ export async function handle(sock, msg) {
         return reply(sock, jid, msg, { text: usage });
       }
 
+      case 'bj':
+        return reply(sock, jid, msg, { text: bjStart(who, args) });
+
+      case 'hit':
+        return reply(sock, jid, msg, { text: bjHit(who) });
+
+      case 'stand':
+        return reply(sock, jid, msg, { text: bjStand(who) });
+
+      case 'double':
+        return reply(sock, jid, msg, { text: bjDouble(who) });
+
+      case 'saldo':
+        return reply(sock, jid, msg, { text: saldoText(who) });
+
+      case 'klaim':
+        return reply(sock, jid, msg, { text: klaim(who) });
+
+      case 'tukar':
+        return reply(sock, jid, msg, { text: tukar(who, args) });
+
+      case 'gempa':
+        return reply(sock, jid, msg, { text: await gempa().catch(() => ERR.API_FAILED) });
+
+      case 'sholat': {
+        if (!args) return reply(sock, jid, msg, { text: `Tulis nama kota, contoh: ${config.prefix}sholat Bandung` });
+        const t = await sholat(args).catch(() => ERR.API_FAILED);
+        return reply(sock, jid, msg, { text: t ?? ERR.CITY_NOT_FOUND });
+      }
+
+      case 'kurs': {
+        const t = await kurs(args).catch(() => ERR.API_FAILED);
+        return reply(sock, jid, msg, { text: t ?? `Mata uang tidak dikenal. Contoh: ${config.prefix}kurs 100 usd idr` });
+      }
+
+      case 'arti': {
+        if (!args) return reply(sock, jid, msg, { text: `Tulis kata, contoh: ${config.prefix}arti hello` });
+        const t = await arti(args.split(/\s+/)[0]).catch(() => ERR.API_FAILED);
+        return reply(sock, jid, msg, { text: t ?? ERR.WORD_NOT_FOUND });
+      }
+
+      case 'quote':
+        return reply(sock, jid, msg, { text: await quote().catch(() => ERR.API_FAILED) });
+
+      case 'kucing':
+      case 'anjing': {
+        const url = await (cmd === 'kucing' ? kucing : anjing)().catch(() => null);
+        if (!url) return reply(sock, jid, msg, { text: ERR.API_FAILED });
+        return sock.sendMessage(jid, { image: { url }, caption: cmd === 'kucing' ? '🐱 Untukmu' : '🐶 Untukmu' }, { quoted: msg });
+      }
+
+      case 'iss':
+        return reply(sock, jid, msg, { text: await iss().catch(() => ERR.API_FAILED) });
+
+      case 'libur': {
+        const y = /^\d{4}$/.test(args) ? Number(args) : new Date().getFullYear();
+        const t = await libur(y).catch(() => ERR.API_FAILED);
+        return reply(sock, jid, msg, { text: t });
+      }
+
+      case 'fakta':
+        return reply(sock, jid, msg, { text: await fakta().catch(() => ERR.API_FAILED) });
+
+      case 'trivia':
+        return reply(sock, jid, msg, { text: await trivia(jid).catch(() => ERR.API_FAILED) });
+
+      case 'jawab':
+        return reply(sock, jid, msg, { text: jawab(jid, args) });
+
+      case 'terjemah':
+        return reply(sock, jid, msg, { text: await terjemah(args).catch(() => ERR.API_FAILED) });
+
+      case 'quran':
+        return reply(sock, jid, msg, { text: await quran(args).catch(() => ERR.API_FAILED) });
+
+      case 'meme': {
+        const m = await meme().catch(() => null);
+        if (!m) return reply(sock, jid, msg, { text: ERR.API_FAILED });
+        return sock.sendMessage(jid, { image: { url: m.url }, caption: m.caption }, { quoted: msg });
+      }
+
+      case 'resep':
+        return reply(sock, jid, msg, { text: await resep().catch(() => ERR.API_FAILED) });
+
+      case 'lirik': {
+        const [artis = '', judul = ''] = args.split('|').map((s) => s.trim());
+        if (!artis || !judul) return reply(sock, jid, msg, { text: `Format: ${config.prefix}lirik <artis> | <judul>\nContoh: ${config.prefix}lirik Coldplay | Yellow` });
+        const t = await lirik(artis, judul).catch(() => ERR.API_FAILED);
+        return reply(sock, jid, msg, { text: t ?? ERR.LYRICS_NOT_FOUND });
+      }
+
+      case 'btc':
+        return reply(sock, jid, msg, { text: await btc().catch(() => ERR.API_FAILED) });
+
+      case 'qr': {
+        if (!args) return reply(sock, jid, msg, { text: `Tulis teksnya, contoh: ${config.prefix}qr https://google.com` });
+        if (args.length > 500) return reply(sock, jid, msg, { text: 'Teks maksimal 500 karakter.' });
+        return sock.sendMessage(jid, { image: { url: qrUrl(args) }, caption: '🔳 QR code kamu' }, { quoted: msg });
+      }
+
+      case 'tebak': {
+        if (!/^[a-zA-Z]{2,30}$/.test(args.trim())) return reply(sock, jid, msg, { text: `Tulis satu nama, contoh: ${config.prefix}tebak Budi` });
+        const t = await tebak(args.trim()).catch(() => ERR.API_FAILED);
+        return reply(sock, jid, msg, { text: t });
+      }
+
       case 'wiki': {
         if (!args) return reply(sock, jid, msg, { text: `Tulis topik, contoh: ${config.prefix}wiki Monas` });
         return reply(sock, jid, msg, { text: await getWiki(args) });
@@ -329,6 +487,13 @@ export async function handle(sock, msg) {
         const s = getSettings();
         return reply(sock, jid, msg, { text:
           `*Status ${config.botName}*\nUptime: ${uptime()}\nMode: ${s.mode}\nRAM bot: ${Math.round(process.memoryUsage().rss / 1048576)} MB\nRAM sistem: ${Math.round((os.totalmem() - os.freemem()) / 1048576)} / ${Math.round(os.totalmem() / 1048576)} MB\nBeban CPU (1 mnt): ${os.loadavg()[0].toFixed(2)}\nDisk: ${diskTxt}\nPengguna terdaftar: ${listUsers().length}\nDiblokir: ${s.banned.length}` });
+      }
+
+      case 'statistik': {
+        if (!owner) return;
+        const s = statsToday();
+        const top = s.top.length ? s.top.map(([c, n], i) => `${i + 1}. ${config.prefix}${c} (${n})`).join('\n') : '-';
+        return reply(sock, jid, msg, { text: `*Statistik ${s.day}*\nPerintah hari ini: ${s.total}\nPengguna aktif: ${s.users}\nTop 5 perintah:\n${top}\n_Dihitung sejak bot terakhir restart._` });
       }
 
       case 'broadcast': {
