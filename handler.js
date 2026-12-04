@@ -355,6 +355,9 @@ export async function handle(sock, msg) {
         return downloadCommand(sock, jid, msg, cmd, extractUrl(args || quotedTextOf(msg)), HOSTS.instagram, 'video');
       case 'ttdl':
         return downloadCommand(sock, jid, msg, cmd, extractUrl(args || quotedTextOf(msg)), HOSTS.tiktok, 'video');
+      case 'fbdl':
+      case 'fb':
+        return downloadCommand(sock, jid, msg, cmd, extractUrl(args || quotedTextOf(msg)), HOSTS.facebook, 'video');
       case 'dl':
         return downloadCommand(sock, jid, msg, cmd, extractUrl(args || quotedTextOf(msg)), HOSTS.any, 'video');
 
@@ -694,5 +697,8 @@ export async function handle(sock, msg) {
     log.error(`perintah ${cmd} gagal:`, err?.message);
     const text = ERR[err?.message] || 'Terjadi kesalahan saat memproses perintah.';
     await reply(sock, jid, msg, { text }).catch(() => {});
+  } finally {
+    // Hentikan indikator "sedang mengetik..." setiap kali perintah selesai, berhasil atau gagal
+    await sock.sendPresenceUpdate('paused', jid).catch(() => {});
   }
 }
