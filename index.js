@@ -12,11 +12,14 @@ import QRCode from 'qrcode';
 import { config } from './config.js';
 import { handle } from './handler.js';
 import { log, uptime } from './lib/utils.js';
+import { setWaOnline } from './lib/monitor.js';
+import { startScheduler } from './lib/scheduler.js';
 
 const silent = pino({ level: 'silent' });
 let waOpen = false;
 let reconnectTimer = null;
 let latestQr = null;
+let currentSock = null;
 
 process.on('unhandledRejection', (e) => log.error('unhandledRejection:', e?.stack || e));
 process.on('uncaughtException', (e) => log.error('uncaughtException:', e?.stack || e));
@@ -67,6 +70,7 @@ async function start() {
     markOnlineOnConnect: false,
   });
 
+  currentSock = sock;
   sock.ev.on('creds.update', saveCreds);
 
   // Login dengan kode pairing (isi PAIRING_NUMBER format 62..., lalu restart)
@@ -92,11 +96,14 @@ async function start() {
     }
     if (connection === 'open') {
       waOpen = true;
+      setWaOnline(true);
+      startScheduler(() => currentSock);
       latestQr = null;
       log.info('Bot tersambung ke WhatsApp');
     }
     if (connection === 'close') {
       waOpen = false;
+      setWaOnline(false);
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
         log.error('Perangkat dikeluarkan dari WhatsApp. Hapus folder sesi lalu pairing ulang.');

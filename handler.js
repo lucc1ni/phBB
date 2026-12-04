@@ -1,4 +1,5 @@
 import { inspect } from 'node:util';
+import { randomInt } from 'node:crypto';
 import { config } from './config.js';
 import { log, uptime, checkCooldown } from './lib/utils.js';
 import { findMedia, downloadMedia, textOf, quotedTextOf } from './lib/media.js';
@@ -10,23 +11,50 @@ import { toVoiceNote } from './lib/audio.js';
 import { makeMeme } from './lib/meme.js';
 import { HOSTS, extractUrl, hostAllowed, download, searchAudio } from './lib/downloader.js';
 import { isOwner as ownerInRegistry, isRegistered, registerUser, parseRegister, normalizePhone, listUsers, removeUser } from './registry.js';
-import { statfs } from 'node:fs/promises';
+import { statfs, readFile } from 'node:fs/promises';
 import os from 'node:os';
-import { getSettings, setMode, banUser, unbanUser, isBanned } from './lib/settings.js';
+import { getSettings, setMode, banUser, unbanUser, isBanned, isAdmin, addAdmin, delAdmin, getPerm, setPerm, setMaintenance, setCooldown, setEvalLocked } from './lib/settings.js';
+import { logAksi, bacaLog } from './lib/audit.js';
 import { getWeather } from './lib/weather.js';
 import { getWiki, shortenUrl } from './lib/info.js';
 import { takeDaily, recordCmd, statsToday } from './lib/limit.js';
-import { bjStart, bjHit, bjStand, bjDouble } from './lib/blackjack.js';
-import { saldoText, klaim, tukar, dailyMax } from './lib/economy.js';
 import { gempa, sholat, kurs, arti, quote, kucing, anjing, iss, libur } from './lib/freeapi.js';
 import { fakta, trivia, jawab, terjemah, quran, meme, resep, lirik, btc, qrUrl, tebak } from './lib/funapi.js';
+import { mulaiNovel, lanjutNovel } from './lib/novel.js';
+import { panelText } from './lib/monitor.js';
+import { addReminder, listReminders, delReminder, parseWhen, fmtWib } from './lib/reminder.js';
+import { spamCheck } from './lib/antispam.js';
+import { backupData } from './lib/scheduler.js';
+import { menuFull, menuSection, menuKeys } from './lib/menu.js';
+import { mining, coinText, FREE_CMDS, MINE_MAX } from './lib/mining.js';
+import { tshop, dailyMax } from './lib/tshop.js';
+import { setGroup, listGroups, pesanSapa, sendSapa, kirimSapa } from './lib/sapa.js';
+import { beritaHangat } from './lib/berita.js';
 
-// Perintah blackjack dan koin tidak kena limit harian, hanya cooldown
-const NO_DAILY_LIMIT = ['bj', 'hit', 'stand', 'double', 'saldo', 'klaim', 'tukar'];
 import { askAi } from './lib/ai.js';
 
 const num = (id = '') => id.split('@')[0].split(':')[0];
 const isOwner = (id) => ownerInRegistry(id) || config.owners.includes(num(id));
+
+// Hak akses: owner penuh, admin hanya perintah yang diizinkan owner (!izin), user biasa tidak kena perintah ini
+const OWNER_CMDS = ['user', 'status', 'statistik', 'broadcast', 'ban', 'unban', 'mode', 'eval', 'admin', 'izin', 'log', 'maintenance', 'cooldown', 'evalkunci', 'panel', 'backupdata', 'sapa', 'kirimsapa'];
+const GRANTABLE = ['user', 'status', 'statistik', 'broadcast', 'ban', 'unban', 'mode', 'log', 'maintenance', 'cooldown'];
+// Aksi berbahaya minta konfirmasi lewat !ya dalam 30 detik
+const isDanger = (cmd, args) => ['broadcast', 'ban', 'unban'].includes(cmd) || (cmd === 'user' && args.startsWith('del'));
+const canUse = (cmd, role) => role === 'owner' || (role === 'admin' && GRANTABLE.includes(cmd) && getPerm(cmd) === 'admin');
+const cooldownMs = () => getSettings().cooldownMs ?? config.cooldownMs;
+const pending = new Map(); // nomor owner/admin -> aksi yang menunggu !ya
+
+function askConfirm(sock, jid, msg, who, cmd, args) {
+  pending.set(who, { cmd, args, exp: Date.now() + 30000 });
+  return reply(sock, jid, msg, { text: `Aksi ini perlu konfirmasi. Ketik ${config.prefix}ya dalam 30 detik untuk lanjut, atau biarkan saja untuk batal.` });
+}
+
+function takePending(who) {
+  const p = pending.get(who);
+  pending.delete(who);
+  return p && p.exp > Date.now() ? p : null;
+}
 
 // Semua JID yang di-mention di pesan (termasuk di dalam wrapper ephemeral / view once)
 function mentionsOf(message) {
@@ -51,77 +79,6 @@ async function phoneOf(sock, id) {
   return num(id);
 }
 
-const MENU = `╭━━━━━━━━━━━━━━━━━━━━╮
-   ✨ *${config.botName}* ✨
-╰━━━━━━━━━━━━━━━━━━━━╯
-   Prefix: *${config.prefix}*  •  Ketik perintah di bawah
-
-┌─ 🌐 *UMUM*
-│ ◦ ${config.prefix}menu  _daftar perintah_
-│ ◦ ${config.prefix}ping  _cek kecepatan respon_
-│ ◦ ${config.prefix}info  _info bot dan server_
-│ ◦ ${config.prefix}cuaca <kota>  _info cuaca_
-│ ◦ ${config.prefix}wiki <topik>  _ringkasan Wikipedia_
-│ ◦ ${config.prefix}short <url>  _pemendek link_
-│ ◦ ${config.prefix}tempmail  _email sementara_
-│ ◦ ${config.prefix}daftar Nama | 08xxx  _registrasi_
-│ ◦ @bot <pertanyaan>  _tanya AI_
-└──────────────
-
-┌─ 🃏 *BLACKJACK*
-│ ◦ ${config.prefix}bj <jumlah>  _main, taruhan 10-5.000_
-│ ◦ ${config.prefix}hit  _ambil kartu_
-│ ◦ ${config.prefix}stand  _berhenti_
-│ ◦ ${config.prefix}double  _gandakan taruhan_
-│ ◦ ${config.prefix}saldo  _cek koin_
-│ ◦ ${config.prefix}klaim  _500 koin tiap hari_
-│ ◦ ${config.prefix}tukar  _koin jadi tambahan perintah_
-└──────────────
-
-┌─ 🌍 *INFO & HIBURAN*
-│ ◦ ${config.prefix}gempa  _gempa terkini BMKG_
-│ ◦ ${config.prefix}sholat <kota>  _jadwal sholat_
-│ ◦ ${config.prefix}kurs <jumlah> <dari> <ke>  _kurs mata uang_
-│ ◦ ${config.prefix}arti <kata>  _arti (Inggris)_
-│ ◦ ${config.prefix}quote  _kutipan acak_
-│ ◦ ${config.prefix}kucing / ${config.prefix}anjing  _gambar acak_
-│ ◦ ${config.prefix}iss  _posisi ISS_
-│ ◦ ${config.prefix}libur [tahun]  _libur nasional_
-│ ◦ ${config.prefix}fakta  _fakta unik (Inggris)_
-│ ◦ ${config.prefix}trivia  _kuis pilihan ganda_
-│ ◦ ${config.prefix}jawab <A/B/C/D>  _jawab trivia_
-│ ◦ ${config.prefix}terjemah <kode> <teks>  _terjemah_
-│ ◦ ${config.prefix}quran <surat> [ayat]  _ayat Al-Quran_
-│ ◦ ${config.prefix}meme  _meme acak_
-│ ◦ ${config.prefix}resep  _resep acak (Inggris)_
-│ ◦ ${config.prefix}lirik <artis> | <judul>  _lirik lagu_
-│ ◦ ${config.prefix}btc  _harga Bitcoin_
-│ ◦ ${config.prefix}qr <teks>  _buat QR code_
-│ ◦ ${config.prefix}tebak <nama>  _tebak umur & gender_
-└──────────────
-
-┌─ 🎨 *STIKER*
-│ ◦ ${config.prefix}s / ${config.prefix}sticker  _foto/video_
-│ ◦ ${config.prefix}brat <teks>  _gaya brat_
-│ ◦ ${config.prefix}attp <teks>  _teks animasi_
-│ ◦ ${config.prefix}smeme atas|bawah  _meme_
-└──────────────
-
-┌─ 🎧 *AUDIO*
-│ ◦ ${config.prefix}vn  _jadi voice note_
-│ ◦ ${config.prefix}musik <judul>  _cari & kirim audio_
-└──────────────
-
-┌─ 📥 *DOWNLOADER*
-│ ◦ ${config.prefix}ytmp3 <link>  _audio YouTube_
-│ ◦ ${config.prefix}ytmp4 <link>  _video YouTube_
-│ ◦ ${config.prefix}igdl <link>  _Instagram_
-│ ◦ ${config.prefix}ttdl <link>  _TikTok_
-│ ◦ ${config.prefix}dl <link>  _otomatis_
-└──────────────
-
-_💡 Kirim atau reply media untuk perintah stiker, meme, vn._
-_🖋️ ${config.stickerAuthor}_`;
 
 const ERR = {
   NO_MEDIA: 'Kirim atau reply media yang sesuai dengan perintah ini.',
@@ -155,7 +112,7 @@ async function aiAnswer(sock, jid, msg, who, owner, body) {
   const question = body.replace(/@\d{5,}/g, '').trim() || quotedTextOf(msg).trim();
   if (!question) return reply(sock, jid, msg, { text: `Tulis pertanyaanmu setelah tag, contoh: @bot apa itu fotosintesis?` });
   if (!owner) {
-    const wait = checkCooldown(who, config.cooldownMs);
+    const wait = checkCooldown(who, cooldownMs());
     if (wait) return reply(sock, jid, msg, { text: `Tunggu ${wait} detik sebelum bertanya lagi.` });
     if (!takeDaily(who, dailyMax(who))) {
       return reply(sock, jid, msg, { text: `Limit harian kamu (${dailyMax(who)} perintah) sudah habis. Coba lagi besok.` });
@@ -220,12 +177,23 @@ export async function handle(sock, msg) {
   if (!isCmd && !isBotTagged(sock, msg)) return;
 
   const parts = isCmd ? body.slice(config.prefix.length).split(/\s+/) : [];
-  const cmd = (parts[0] || '').toLowerCase();
-  const args = parts.slice(1).join(' ').trim();
+  let cmd = (parts[0] || '').toLowerCase();
+  let args = parts.slice(1).join(' ').trim();
   const who = await phoneOf(sock, sender);
   const owner = isOwner(who);
+  const admin = !owner && isAdmin(who);
+  const role = owner ? 'owner' : admin ? 'admin' : 'user';
   if (!owner && isBanned(who)) return;
-  if (!owner && getSettings().mode === 'self') return;
+  if (!owner && !admin && getSettings().mode === 'self') return;
+  if (!owner && !admin && getSettings().maintenance) {
+    if (isCmd) await reply(sock, jid, msg, { text: 'Bot sedang maintenance. Coba lagi nanti.' });
+    return;
+  }
+  if (!owner && !admin) {
+    const spam = spamCheck(who);
+    if (spam === 'mute') return reply(sock, jid, msg, { text: 'Terlalu banyak pesan dalam waktu singkat. Kamu diabaikan 2 menit.' });
+    if (spam === 'muted') return;
+  }
   log.info(`${num(sender)} -> ${isCmd ? cmd : 'ai (tag)'}`);
 
   try {
@@ -242,27 +210,94 @@ export async function handle(sock, msg) {
     if (!isCmd) {
       if (!owner && !isRegistered(who)) return;
       await showTyping(sock, jid, 1200, 2500);
-      return aiAnswer(sock, jid, msg, who, owner, body);
+      return aiAnswer(sock, jid, msg, who, owner || admin, body);
     }
     if (!owner && !isRegistered(who)) {
       return reply(sock, jid, msg, { text: `Kamu belum terdaftar. Daftar dulu dengan:\n${config.prefix}daftar Nama | 081234567890` });
     }
 
     // Cooldown 5 detik untuk perintah apa pun, lalu batas harian. Owner tidak kena keduanya.
-    if (!owner) {
-      const wait = checkCooldown(who, config.cooldownMs);
+    if (!owner && !admin) {
+      const wait = checkCooldown(who, cooldownMs());
       if (wait) return reply(sock, jid, msg, { text: `Tunggu ${wait} detik sebelum perintah berikutnya.` });
-      if (!NO_DAILY_LIMIT.includes(cmd) && !takeDaily(who, dailyMax(who))) {
-        return reply(sock, jid, msg, { text: `Limit harian kamu (${dailyMax(who)} perintah) sudah habis. Coba lagi besok.` });
+      if (!FREE_CMDS.includes(cmd) && !takeDaily(who, dailyMax(who))) {
+        return reply(sock, jid, msg, { text: `Limit harian kamu (${dailyMax(who)} perintah) sudah habis. Coba lagi besok.\n⛏️ Masih bisa tambang Botcoin ${MINE_MAX}x hari ini: ketik ${config.prefix}mining` });
       }
     }
+
+    // Ya: jalankan aksi yang menunggu konfirmasi
+    let confirmed = false;
+    if (cmd === 'ya' && (owner || admin)) {
+      const p = takePending(who);
+      if (!p) return reply(sock, jid, msg, { text: 'Tidak ada aksi yang menunggu konfirmasi.' });
+      cmd = p.cmd;
+      args = p.args;
+      confirmed = true;
+    }
+    if (OWNER_CMDS.includes(cmd) && !canUse(cmd, role)) return;
+    if (isDanger(cmd, args) && canUse(cmd, role) && !confirmed) return askConfirm(sock, jid, msg, who, cmd, args);
+    if (OWNER_CMDS.includes(cmd)) logAksi(who, role, cmd, args);
 
     recordCmd(cmd, who);
     await showTyping(sock, jid);
     switch (cmd) {
       case 'menu':
-      case 'help':
-        return reply(sock, jid, msg, { text: MENU });
+      case 'help': {
+        const q = args.trim().toLowerCase();
+        const key = !q || q === 'all' ? null : q;
+        if (key && !menuSection(key)) return reply(sock, jid, msg, { text: `Kategori "${key}" tidak ada. Pilih: ${menuKeys()}` });
+        // Gambar dan teks menu dalam satu pesan: teks jadi caption foto
+        const image = await readFile(new URL('./assets/menu.png', import.meta.url));
+        return sock.sendMessage(jid, { image, caption: key ? menuSection(key) : menuFull() }, { quoted: msg });
+      }
+
+      case 'pass':
+      case 'password': {
+        const n = Math.min(Math.max(parseInt(args, 10) || 12, 8), 64);
+        const CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*?';
+        const pw = Array.from({ length: n }, () => CHARS[randomInt(CHARS.length)]).join('');
+        return reply(sock, jid, msg, { text: `🔐 Password acak (${n} karakter):\n${pw}\n\n_Simpan di tempat aman. Pesan ini bisa dibaca di chat ini._` });
+      }
+
+      case 'mining':
+        return reply(sock, jid, msg, { text: mining(who, owner || admin) });
+
+      case 'tshop':
+        return reply(sock, jid, msg, { text: tshop(who, args) });
+
+      case 'coin':
+      case 'saldocoin':
+        return reply(sock, jid, msg, { text: coinText(who) });
+
+      case 'kirimsapa': {
+        const r = await kirimSapa(sock);
+        if (r.busy) return reply(sock, jid, msg, { text: 'Sapa masih dikirim, tunggu dulu.' });
+        return reply(sock, jid, msg, { text: `Sapa terkirim ${r.ok}/${r.total} penerima.` });
+      }
+
+      case 'sapa': {
+        const sub = args.trim().toLowerCase();
+        if (sub === 'on' || sub === 'off') {
+          if (!jid.endsWith('@g.us')) return reply(sock, jid, msg, { text: 'Jalankan perintah ini di dalam grup.' });
+          setGroup(jid, sub === 'on');
+          return reply(sock, jid, msg, { text: sub === 'on' ? 'Grup ini terdaftar untuk sapa. Kirim manual dengan !kirimsapa.' : 'Grup ini dihapus dari sapa.' });
+        }
+        if (sub === 'list') {
+          return reply(sock, jid, msg, { text: `Penerima sapa: ${listUsers().length} pengguna terdaftar, ${listGroups().length} grup.` });
+        }
+        if (sub === 'tes') {
+          await sendSapa(sock, jid, await pesanSapa());
+          return;
+        }
+        return reply(sock, jid, msg, { text: `Perintah sapa:\n${config.prefix}sapa on (di grup)\n${config.prefix}sapa off (di grup)\n${config.prefix}sapa list\n${config.prefix}sapa tes` });
+      }
+
+      case 'berita': {
+        const r = await beritaHangat(sock, jid);
+        if (r.busy) return reply(sock, jid, msg, { text: 'Berita masih diambil, tunggu sebentar.' });
+        if (!r.ok) return reply(sock, jid, msg, { text: 'Berita belum bisa diambil sekarang, coba lagi nanti.' });
+        return;
+      }
 
       case 'ping': {
         const t = Date.now();
@@ -335,7 +370,7 @@ export async function handle(sock, msg) {
       }
 
       case 'user': {
-        if (!owner) return;
+        if (!canUse(cmd, role)) return;
         const [sub = '', ...more] = args.split(/\s+/);
         const val = more.join(' ');
         const usage = `Perintah owner:\n${config.prefix}user list\n${config.prefix}user add Nama | 08xxxxxxxxxx\n${config.prefix}user del 08xxxxxxxxxx`;
@@ -358,27 +393,6 @@ export async function handle(sock, msg) {
         }
         return reply(sock, jid, msg, { text: usage });
       }
-
-      case 'bj':
-        return reply(sock, jid, msg, { text: bjStart(who, args) });
-
-      case 'hit':
-        return reply(sock, jid, msg, { text: bjHit(who) });
-
-      case 'stand':
-        return reply(sock, jid, msg, { text: bjStand(who) });
-
-      case 'double':
-        return reply(sock, jid, msg, { text: bjDouble(who) });
-
-      case 'saldo':
-        return reply(sock, jid, msg, { text: saldoText(who) });
-
-      case 'klaim':
-        return reply(sock, jid, msg, { text: klaim(who) });
-
-      case 'tukar':
-        return reply(sock, jid, msg, { text: tukar(who, args) });
 
       case 'gempa':
         return reply(sock, jid, msg, { text: await gempa().catch(() => ERR.API_FAILED) });
@@ -459,6 +473,17 @@ export async function handle(sock, msg) {
         return sock.sendMessage(jid, { image: { url: qrUrl(args) }, caption: '🔳 QR code kamu' }, { quoted: msg });
       }
 
+      case 'novel': {
+        if (!args) return reply(sock, jid, msg, { text: `Tulis temanya, contoh: ${config.prefix}novel petualangan kapal bajak laut` });
+        const t = await mulaiNovel(jid, args).catch((e) => ERR[e.message] ?? ERR.AI_FAILED);
+        return reply(sock, jid, msg, { text: t });
+      }
+
+      case 'lanjut': {
+        const t = await lanjutNovel(jid).catch((e) => ERR[e.message] ?? ERR.AI_FAILED);
+        return reply(sock, jid, msg, { text: t ?? `Belum ada cerita aktif. Mulai dengan ${config.prefix}novel <tema>` });
+      }
+
       case 'tebak': {
         if (!/^[a-zA-Z]{2,30}$/.test(args.trim())) return reply(sock, jid, msg, { text: `Tulis satu nama, contoh: ${config.prefix}tebak Budi` });
         const t = await tebak(args.trim()).catch(() => ERR.API_FAILED);
@@ -480,8 +505,41 @@ export async function handle(sock, msg) {
         return reply(sock, jid, msg, { text: await getWeather(args) });
       }
 
+      case 'ingatkan': {
+        const [sub = '', ...rest] = args.split(/\s+/);
+        const usage = `Contoh:\n${config.prefix}ingatkan 10m minum air\n${config.prefix}ingatkan 2h cek email\n${config.prefix}ingatkan 19:30 jemput adik\n${config.prefix}ingatkan list\n${config.prefix}ingatkan del <nomor>`;
+        if (!args) return reply(sock, jid, msg, { text: usage });
+        if (sub === 'list') {
+          const rows = listReminders(who);
+          if (!rows.length) return reply(sock, jid, msg, { text: 'Kamu belum punya pengingat.' });
+          return reply(sock, jid, msg, { text: '*Pengingat kamu*\n' + rows.map((r) => `${r.id}. ${fmtWib(r.at)} - ${r.text}`).join('\n') });
+        }
+        if (sub === 'del') {
+          const ok = delReminder(who, Number(rest[0]));
+          return reply(sock, jid, msg, { text: ok ? 'Pengingat dihapus.' : 'Nomor pengingat tidak ditemukan.' });
+        }
+        const [when, ...words] = args.split(/\s+/);
+        const text = words.join(' ').trim();
+        const at = parseWhen(when);
+        if (!at || !text) return reply(sock, jid, msg, { text: usage });
+        const item = addReminder(who, jid, at, text.slice(0, 300));
+        if (!item) return reply(sock, jid, msg, { text: `Pengingat kamu sudah 10 (maks). Hapus dulu dengan ${config.prefix}ingatkan del <nomor>.` });
+        return reply(sock, jid, msg, { text: `Oke, aku ingatkan ${fmtWib(at)}: ${item.text}` });
+      }
+
+      case 'panel': {
+        if (!canUse(cmd, role)) return;
+        return reply(sock, jid, msg, { text: await panelText() });
+      }
+
+      case 'backupdata': {
+        if (!canUse(cmd, role)) return;
+        const { dir, copied } = await backupData();
+        return reply(sock, jid, msg, { text: `Backup data selesai: ${copied} file ke ${dir}. Disimpan 7 hari terakhir.` });
+      }
+
       case 'status': {
-        if (!owner) return;
+        if (!canUse(cmd, role)) return;
         const disk = await statfs(process.cwd()).catch(() => null);
         const diskTxt = disk ? `${Math.round((disk.blocks - disk.bfree) * disk.bsize / 1048576)} / ${Math.round(disk.blocks * disk.bsize / 1048576)} MB` : '-';
         const s = getSettings();
@@ -490,14 +548,14 @@ export async function handle(sock, msg) {
       }
 
       case 'statistik': {
-        if (!owner) return;
+        if (!canUse(cmd, role)) return;
         const s = statsToday();
         const top = s.top.length ? s.top.map(([c, n], i) => `${i + 1}. ${config.prefix}${c} (${n})`).join('\n') : '-';
         return reply(sock, jid, msg, { text: `*Statistik ${s.day}*\nPerintah hari ini: ${s.total}\nPengguna aktif: ${s.users}\nTop 5 perintah:\n${top}\n_Dihitung sejak bot terakhir restart._` });
       }
 
       case 'broadcast': {
-        if (!owner) return;
+        if (!canUse(cmd, role)) return;
         if (!args) return reply(sock, jid, msg, { text: `Contoh: ${config.prefix}broadcast Halo semua` });
         const targets = listUsers();
         let ok = 0;
@@ -513,7 +571,7 @@ export async function handle(sock, msg) {
 
       case 'ban':
       case 'unban': {
-        if (!owner) return;
+        if (!canUse(cmd, role)) return;
         const phone = normalizePhone(args);
         if (!phone) return reply(sock, jid, msg, { text: `Format salah. Contoh: ${config.prefix}${cmd} 081234567890` });
         if (cmd === 'unban') {
@@ -526,7 +584,7 @@ export async function handle(sock, msg) {
       }
 
       case 'mode': {
-        if (!owner) return;
+        if (!canUse(cmd, role)) return;
         const m = args.toLowerCase();
         if (!['self', 'public'].includes(m)) return reply(sock, jid, msg, { text: `Pilih: ${config.prefix}mode self (hanya owner) atau ${config.prefix}mode public` });
         setMode(m);
@@ -557,8 +615,76 @@ export async function handle(sock, msg) {
         return reply(sock, jid, msg, { text: `Perintah:\n${p}tempmail - buat email baru\n${p}tempmail cek - lihat inbox\n${p}tempmail baca <nomor> - baca pesan` });
       }
 
+      case 'admin': {
+        const [sub = '', ...more] = args.split(/\s+/);
+        const phone = normalizePhone(more.join(' '));
+        const usage = `Perintah admin:\n${config.prefix}admin list\n${config.prefix}admin add 08xxxxxxxxxx\n${config.prefix}admin del 08xxxxxxxxxx`;
+        if (sub === 'list') {
+          const a = getSettings().admins;
+          return reply(sock, jid, msg, { text: a.length ? `*Admin (${a.length})*\n` + a.map((n, i) => `${i + 1}. ${n}`).join('\n') : 'Belum ada admin.' });
+        }
+        if (sub === 'add' || sub === 'del') {
+          if (!phone) return reply(sock, jid, msg, { text: usage });
+          if (sub === 'add') {
+            if (isOwner(phone)) return reply(sock, jid, msg, { text: 'Nomor itu owner, sudah punya semua hak.' });
+            addAdmin(phone);
+            return reply(sock, jid, msg, { text: `${phone} sekarang admin. Hak perintah diatur dengan ${config.prefix}izin.` });
+          }
+          const ok = delAdmin(phone);
+          return reply(sock, jid, msg, { text: ok ? `${phone} bukan admin lagi.` : `${phone} tidak ada di daftar admin.` });
+        }
+        return reply(sock, jid, msg, { text: usage });
+      }
+
+      case 'izin': {
+        const [c = '', lvl = ''] = args.toLowerCase().split(/\s+/);
+        const usage = `Pilih: ${config.prefix}izin <perintah> admin|owner\nBisa diberikan: ${GRANTABLE.join(', ')}`;
+        if (!c) {
+          const rows = GRANTABLE.map((g) => `${config.prefix}${g}: ${getPerm(g) === 'admin' ? 'admin & owner' : 'owner saja'}`).join('\n');
+          return reply(sock, jid, msg, { text: `*Hak akses perintah*\n${rows}\n\n${usage}` });
+        }
+        if (!GRANTABLE.includes(c) || !['admin', 'owner'].includes(lvl)) return reply(sock, jid, msg, { text: usage });
+        setPerm(c, lvl);
+        return reply(sock, jid, msg, { text: `${config.prefix}${c} sekarang bisa dipakai ${lvl === 'admin' ? 'admin & owner' : 'owner saja'}.` });
+      }
+
+      case 'log': {
+        const n = Math.min(Math.max(parseInt(args, 10) || 10, 1), 30);
+        const rows = bacaLog(n);
+        if (!rows.length) return reply(sock, jid, msg, { text: 'Belum ada log aksi.' });
+        const lines = rows.map((r) => `${r.t.slice(0, 19).replace('T', ' ')} ${r.who} [${r.role}] ${config.prefix}${r.cmd} ${r.args}`.trim()).join('\n');
+        return reply(sock, jid, msg, { text: `*Log aksi (${rows.length} terakhir)*\n${lines}`.slice(0, 3500) });
+      }
+
+      case 'maintenance': {
+        const m = args.toLowerCase();
+        if (!['on', 'off'].includes(m)) return reply(sock, jid, msg, { text: `Pilih: ${config.prefix}maintenance on atau off. Sekarang: ${getSettings().maintenance ? 'on' : 'off'}` });
+        setMaintenance(m === 'on');
+        return reply(sock, jid, msg, { text: m === 'on' ? 'Maintenance aktif. Hanya owner dan admin yang bisa memakai bot.' : 'Maintenance mati. Bot terbuka lagi untuk semua.' });
+      }
+
+      case 'cooldown': {
+        if (!args) return reply(sock, jid, msg, { text: `Cooldown sekarang ${cooldownMs() / 1000} detik.\nUbah: ${config.prefix}cooldown <0-60> atau ${config.prefix}cooldown reset` });
+        if (args.toLowerCase() === 'reset') {
+          setCooldown(null);
+          return reply(sock, jid, msg, { text: `Cooldown kembali ke default (${config.cooldownMs / 1000} detik).` });
+        }
+        const sec = Number(args);
+        if (!Number.isInteger(sec) || sec < 0 || sec > 60) return reply(sock, jid, msg, { text: 'Isi angka 0 sampai 60 (detik).' });
+        setCooldown(sec * 1000);
+        return reply(sock, jid, msg, { text: `Cooldown diubah menjadi ${sec} detik.` });
+      }
+
+      case 'evalkunci': {
+        const m = args.toLowerCase();
+        if (!['on', 'off'].includes(m)) return reply(sock, jid, msg, { text: `Pilih: ${config.prefix}evalkunci on atau off. Sekarang: ${getSettings().evalLocked ? 'terkunci' : 'terbuka'}` });
+        setEvalLocked(m === 'on');
+        return reply(sock, jid, msg, { text: m === 'on' ? `${config.prefix}eval dikunci, tidak ada yang bisa menjalankannya.` : `${config.prefix}eval dibuka kembali.` });
+      }
+
       case 'eval':
-        if (!owner) return;
+        if (!canUse(cmd, role)) return;
+        if (getSettings().evalLocked) return reply(sock, jid, msg, { text: `Eval sedang dikunci. Buka dengan ${config.prefix}evalkunci off.` });
         return evalCommand(sock, jid, msg, args);
 
       default:

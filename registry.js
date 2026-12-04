@@ -47,11 +47,11 @@ export function removeUser(id) {
   return true;
 }
 
-// Nomor Indonesia ke format 62xxxxxxxxxx (0812... menjadi 62812..., +62 812... juga diterima)
+// Nomor ke format kode negara + nomor (0812... menjadi 62812..., +62 812... juga diterima, nomor luar negeri juga)
 export function normalizePhone(raw) {
   let d = String(raw).replace(/\D/g, '');
   if (d.startsWith('0')) d = '62' + d.slice(1);
-  return /^62\d{8,12}$/.test(d) ? d : null;
+  return /^[1-9]\d{7,14}$/.test(d) ? d : null;
 }
 
 // Format: "Nama | 08xxxxxxxxxx" atau "Nama 08xxxxxxxxxx"

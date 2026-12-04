@@ -27,4 +27,10 @@ export const config = {
   weatherApiKey: env.WEATHER_API_KEY || '',
   groqApiKey: env.GROQ_API_KEY || '',
   aiModel: env.GROQ_MODEL || 'openai/gpt-oss-120b',
+  // Batas panel untuk !panel dan peringatan RAM (sesuai paket: Mini 1 core, 1024 MB RAM, 3072 MB storage)
+  ramLimitMb: Number(env.RAM_LIMIT_MB || 1024),
+  diskLimitMb: Number(env.DISK_LIMIT_MB || 3072),
+  cpuLimit: Number(env.CPU_LIMIT || 1),
+  ramAlertPct: Number(env.RAM_ALERT_PCT || 85),
+  backupHour: Number(env.BACKUP_HOUR || 3), // jam WIB backup data harian
 };
