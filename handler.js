@@ -30,6 +30,7 @@ import { mining, coinText, FREE_CMDS, MINE_MAX } from './lib/mining.js';
 import { tshop, dailyMax } from './lib/tshop.js';
 import { setGroup, listGroups, pesanSapa, sendSapa, kirimSapa } from './lib/sapa.js';
 import { beritaHangat } from './lib/berita.js';
+import { menfess, balasMenfess } from './lib/menfess.js';
 
 import { askAi } from './lib/ai.js';
 
@@ -291,6 +292,12 @@ export async function handle(sock, msg) {
         }
         return reply(sock, jid, msg, { text: `Perintah sapa:\n${config.prefix}sapa on (di grup)\n${config.prefix}sapa off (di grup)\n${config.prefix}sapa list\n${config.prefix}sapa tes` });
       }
+
+      case 'menfess':
+        return reply(sock, jid, msg, { text: await menfess(sock, jid, who, args, msg) });
+
+      case 'balas':
+        return reply(sock, jid, msg, { text: await balasMenfess(sock, who, args, msg) });
 
       case 'berita': {
         const r = await beritaHangat(sock, jid);
