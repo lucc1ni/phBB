@@ -1,0 +1,9 @@
+{
+  "mode": "public",
+  "banned": [],
+  "admins": [],
+  "perms": {},
+  "maintenance": false,
+  "cooldownMs": null,
+  "evalLocked": false
+}

@@ -31,7 +31,7 @@ import { mining, coinText, FREE_CMDS, MINE_MAX } from './lib/mining.js';
 import { tshop, dailyMax } from './lib/tshop.js';
 import { setGroup, listGroups, pesanSapa, sendSapa, kirimSapa } from './lib/sapa.js';
 import { beritaHangat } from './lib/berita.js';
-import { menfess, balasMenfess } from './lib/menfess.js';
+import { menfess, balasMenfess, menfessBan, menfessUnban } from './lib/menfess.js';
 
 import { askAi } from './lib/ai.js';
 
@@ -39,7 +39,7 @@ const num = (id = '') => id.split('@')[0].split(':')[0];
 const isOwner = (id) => ownerInRegistry(id) || config.owners.includes(num(id));
 
 // Hak akses: owner penuh, admin hanya perintah yang diizinkan owner (!izin), user biasa tidak kena perintah ini
-const OWNER_CMDS = ['user', 'status', 'statistik', 'broadcast', 'ban', 'unban', 'mode', 'eval', 'admin', 'izin', 'log', 'maintenance', 'cooldown', 'evalkunci', 'panel', 'backupdata', 'sapa', 'kirimsapa'];
+const OWNER_CMDS = ['user', 'status', 'statistik', 'broadcast', 'ban', 'unban', 'mode', 'eval', 'admin', 'izin', 'log', 'maintenance', 'cooldown', 'evalkunci', 'panel', 'backupdata', 'sapa', 'kirimsapa', 'menfessban', 'menfessunban'];
 const GRANTABLE = ['user', 'status', 'statistik', 'broadcast', 'ban', 'unban', 'mode', 'log', 'maintenance', 'cooldown'];
 // Aksi berbahaya minta konfirmasi lewat !ya dalam 30 detik
 const isDanger = (cmd, args) => ['broadcast', 'ban', 'unban'].includes(cmd) || (cmd === 'user' && args.startsWith('del'));
@@ -606,6 +606,16 @@ export async function handle(sock, msg) {
         if (isOwner(phone)) return reply(sock, jid, msg, { text: 'Owner tidak bisa diblokir.' });
         banUser(phone);
         return reply(sock, jid, msg, { text: `${phone} diblokir.` });
+      }
+
+      case 'menfessban':
+      case 'menfessunban': {
+        if (!canUse(cmd, role)) return;
+        const phone = normalizePhone(args);
+        if (!phone) return reply(sock, jid, msg, { text: `Format salah. Contoh: ${config.prefix}${cmd} 081234567890` });
+        if (cmd === 'menfessunban') return reply(sock, jid, msg, { text: menfessUnban(phone) });
+        if (isOwner(phone)) return reply(sock, jid, msg, { text: 'Owner tidak bisa diblokir dari menfess.' });
+        return reply(sock, jid, msg, { text: menfessBan(phone) });
       }
 
       case 'mode': {
