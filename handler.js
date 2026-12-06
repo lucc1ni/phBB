@@ -4,6 +4,7 @@ import { config } from './config.js';
 import { log, uptime, checkCooldown } from './lib/utils.js';
 import { findMedia, downloadMedia, textOf, quotedTextOf } from './lib/media.js';
 import { imageToSticker, videoToSticker } from './lib/sticker.js';
+import { roastStickerBuffer } from './lib/stikerRandom.js';
 import { makeBrat, hasEmoji } from './lib/brat.js';
 import { makeAttp } from './lib/fancy.js';
 import { createMailbox, currentAddress, listInbox, readMessage } from './lib/tempmail.js';
@@ -69,6 +70,15 @@ function mentionsOf(message) {
 function isBotTagged(sock, msg) {
   const me = [sock.user?.id, sock.user?.lid].filter(Boolean).map(num);
   return mentionsOf(msg.message).some((j) => me.includes(num(j)));
+}
+
+// Stiker yang membalas pesan bot (bukan pesan dari bot sendiri)
+function isStickerReplyToBot(sock, msg) {
+  if (msg.key?.fromMe || !msg.message?.stickerMessage) return false;
+  const ctx = msg.message.stickerMessage.contextInfo;
+  if (!ctx?.quotedMessage || !ctx.participant) return false;
+  const me = [sock.user?.id, sock.user?.lid].filter(Boolean).map(num);
+  return me.includes(num(ctx.participant));
 }
 
 // Pengirim bisa berupa LID (@lid), bukan nomor HP. Diubah ke nomor HP lewat mapping Baileys.
@@ -175,7 +185,8 @@ export async function handle(sock, msg) {
   const body = textOf(msg).trim();
   const isCmd = body.startsWith(config.prefix);
   // Pesan biasa yang men-tag bot dijawab AI. Pesan lain diabaikan.
-  if (!isCmd && !isBotTagged(sock, msg)) return;
+  const stickerReply = !isCmd && isStickerReplyToBot(sock, msg);
+  if (!isCmd && !stickerReply && !isBotTagged(sock, msg)) return;
 
   const parts = isCmd ? body.slice(config.prefix.length).split(/\s+/) : [];
   let cmd = (parts[0] || '').toLowerCase();
@@ -208,6 +219,10 @@ export async function handle(sock, msg) {
       return reply(sock, jid, msg, { text: `Pendaftaran berhasil, ${data.name}. Ketik ${config.prefix}menu untuk mulai.` });
     }
     // Tag bot dari pengguna yang belum daftar diabaikan diam-diam (agar grup tidak penuh pesan)
+    if (stickerReply) {
+      if (!owner && !isRegistered(who)) return;
+      return sock.sendMessage(jid, { sticker: await roastStickerBuffer() }, { quoted: msg });
+    }
     if (!isCmd) {
       if (!owner && !isRegistered(who)) return;
       await showTyping(sock, jid, 1200, 2500);

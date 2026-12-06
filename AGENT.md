@@ -43,3 +43,5 @@
 - reminders.json dan backup/ belum di-ignore di GitHub (keputusan pengguna).
 - Belum diuji dari WhatsApp: stiker, meme, vn, downloader, tempmail, tag AI, novel, !panel, !ingatkan, anti-spam, backupdata, !menu, botcoin, sapa, berita, menfess.
 - Menfess sekarang bisa kirim foto dan video (maks 16 MB) dengan teks sebagai caption, dari pesan sendiri atau reply media. Diambil dari lib/media.js (findMedia, downloadMedia).
+- Stiker acak realtime (lib/stikerRandom.js, pengaturan STIKER_RANDOM): kalau user membalas pesan bot dengan stiker, bot balas stiker acak (bentuk dan warna acak, dibuat saat itu). Dicek di handler lewat isStickerReplyToBot. Hanya user terdaftar atau owner.
+- Balasan stiker: kalau user membalas pesan bot dengan stiker, bot balas stiker brat berisi kalimat sindiran acak (lib/stikerRandom.js, daftar ROAST.lines, pakai makeBrat). Hanya user terdaftar atau owner.
