@@ -3,13 +3,16 @@ import { randomInt } from 'node:crypto';
 import { config } from './config.js';
 import { log, uptime, checkCooldown } from './lib/utils.js';
 import { findMedia, downloadMedia, textOf, quotedTextOf } from './lib/media.js';
-import { imageToSticker, videoToSticker } from './lib/sticker.js';
+import { imageToSticker } from './lib/sticker.js';
+import { videoToStickerCrop } from './lib/stikerVideo.js';
 import { roastStickerBuffer } from './lib/stikerRandom.js';
 import { makeBrat, hasEmoji } from './lib/brat.js';
+import { makeVbrat, VBRAT } from './lib/vbrat.js';
 import { makeAttp } from './lib/fancy.js';
 import { createMailbox, currentAddress, listInbox, readMessage } from './lib/tempmail.js';
 import { toVoiceNote } from './lib/audio.js';
 import { makeMeme } from './lib/meme.js';
+import { pokemonCmd } from './lib/pokemon.js';
 import { HOSTS, extractUrl, hostAllowed, download, searchAudio } from './lib/downloader.js';
 import { isOwner as ownerInRegistry, isRegistered, registerUser, parseRegister, normalizePhone, listUsers, removeUser } from './registry.js';
 import { statfs, readFile } from 'node:fs/promises';
@@ -323,8 +326,26 @@ export async function handle(sock, msg) {
       case 'sticker': {
         const buf = await inputMedia(sock, msg, ['imageMessage', 'videoMessage', 'stickerMessage']);
         const found = findMedia(msg, ['imageMessage', 'videoMessage', 'stickerMessage']);
-        const sticker = found.type === 'imageMessage' ? await imageToSticker(buf) : await videoToSticker(buf);
+        const sticker = found.type === 'imageMessage' ? await imageToSticker(buf) : await videoToStickerCrop(buf);
         return sock.sendMessage(jid, { sticker }, { quoted: msg });
+      }
+
+      case 'pokemon':
+      case 'poke':
+        return pokemonCmd(sock, jid, who, args, msg);
+
+      case 'vbrat': {
+        const raw = args || quotedTextOf(msg);
+        if (!raw) return reply(sock, jid, msg, { text: `Tulis teksnya, contoh: ${config.prefix}vbrat halo dunia` });
+        if (hasEmoji(raw)) return reply(sock, jid, msg, { text: 'Dilarang menggunakan emoji!' });
+        try {
+          const sticker = await makeVbrat(raw.slice(0, 200));
+          return sock.sendMessage(jid, { sticker }, { quoted: msg });
+        } catch (e) {
+          if (e.message === 'TERLALU_PANJANG') return reply(sock, jid, msg, { text: `Maksimal ${VBRAT.maxWords} kata untuk !vbrat.` });
+          if (e.message === 'STICKER_TOO_BIG') return reply(sock, jid, msg, { text: 'Teksnya terlalu panjang untuk stiker animasi, coba dipersingkat.' });
+          throw e;
+        }
       }
 
       case 'brat': {

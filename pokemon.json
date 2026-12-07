@@ -1,0 +1,23 @@
+{
+  "users": {
+    "6282281602325": {
+      "cards": [
+        {
+          "uid": "mxdq0riw30",
+          "id": 614,
+          "name": "beartic",
+          "types": [
+            "ice"
+          ],
+          "baseHp": 95,
+          "sprite": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/614.png",
+          "stage": 1,
+          "level": 1,
+          "xp": 0
+        }
+      ],
+      "day": 20795,
+      "drawn": 1
+    }
+  }
+}
