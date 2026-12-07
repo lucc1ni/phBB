@@ -27,8 +27,6 @@ import { addReminder, listReminders, delReminder, parseWhen, fmtWib } from './li
 import { spamCheck } from './lib/antispam.js';
 import { backupData } from './lib/scheduler.js';
 import { menuFull, menuSection, menuKeys } from './lib/menu.js';
-import { mining, coinText, FREE_CMDS, MINE_MAX } from './lib/mining.js';
-import { tshop, dailyMax } from './lib/tshop.js';
 import { setGroup, listGroups, pesanSapa, sendSapa, kirimSapa } from './lib/sapa.js';
 import { beritaHangat } from './lib/berita.js';
 import { menfess, balasMenfess, menfessBan, menfessUnban } from './lib/menfess.js';
@@ -125,8 +123,8 @@ async function aiAnswer(sock, jid, msg, who, owner, body) {
   if (!owner) {
     const wait = checkCooldown(who, cooldownMs());
     if (wait) return reply(sock, jid, msg, { text: `Tunggu ${wait} detik sebelum bertanya lagi.` });
-    if (!takeDaily(who, dailyMax(who))) {
-      return reply(sock, jid, msg, { text: `Limit harian kamu (${dailyMax(who)} perintah) sudah habis. Coba lagi besok.` });
+    if (!takeDaily(who, config.dailyLimit)) {
+      return reply(sock, jid, msg, { text: `Limit harian kamu (${config.dailyLimit} perintah) sudah habis. Coba lagi besok.` });
     }
   }
   const answer = await askAi(question);
@@ -236,8 +234,8 @@ export async function handle(sock, msg) {
     if (!owner && !admin) {
       const wait = checkCooldown(who, cooldownMs());
       if (wait) return reply(sock, jid, msg, { text: `Tunggu ${wait} detik sebelum perintah berikutnya.` });
-      if (!FREE_CMDS.includes(cmd) && !takeDaily(who, dailyMax(who))) {
-        return reply(sock, jid, msg, { text: `Limit harian kamu (${dailyMax(who)} perintah) sudah habis. Coba lagi besok.\n⛏️ Masih bisa tambang Botcoin ${MINE_MAX}x hari ini: ketik ${config.prefix}mining` });
+      if (!takeDaily(who, config.dailyLimit)) {
+        return reply(sock, jid, msg, { text: `Limit harian kamu (${config.dailyLimit} perintah) sudah habis. Coba lagi besok.` });
       }
     }
 
@@ -274,16 +272,6 @@ export async function handle(sock, msg) {
         const pw = Array.from({ length: n }, () => CHARS[randomInt(CHARS.length)]).join('');
         return reply(sock, jid, msg, { text: `🔐 Password acak (${n} karakter):\n${pw}\n\n_Simpan di tempat aman. Pesan ini bisa dibaca di chat ini._` });
       }
-
-      case 'mining':
-        return reply(sock, jid, msg, { text: mining(who, owner || admin) });
-
-      case 'tshop':
-        return reply(sock, jid, msg, { text: tshop(who, args) });
-
-      case 'coin':
-      case 'saldocoin':
-        return reply(sock, jid, msg, { text: coinText(who) });
 
       case 'kirimsapa': {
         const r = await kirimSapa(sock);

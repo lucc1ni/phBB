@@ -17,9 +17,8 @@
 - Stiker: s, brat, attp, smeme. Audio: vn. Downloader: ytmp3, ytmp4, igdl, ttdl, fbdl (alias fb), dl (yt-dlp). Video diremux ke MP4 supaya bisa dibuka.
 - Tag bot: AI Groq (lib/ai.js), tanpa riwayat.
 - Info gratis (lib/freeapi.js) dan funapi (lib/funapi.js): tebak sering 429. Novel (lib/novel.js), cerita di memori.
-- Botcoin: lib/coin.js (coin.json), lib/tshop.js, lib/mining.js (!mining, !tshop, !coin).
 - Owner: eval, user, status, statistik, broadcast, ban, unban, mode, admin, izin, log, maintenance, cooldown, evalkunci, panel, backupdata, sapa, kirimsapa. Aksi berbahaya minta !ya dalam 30 detik.
-- Blackjack, saldo, klaim, tukar sudah DIHAPUS. Game 2 pemain (lib/game2p.js) disembunyikan.
+- Blackjack, Botcoin (mining, tshop, coin), saldo, klaim, tukar sudah DIHAPUS. Game 2 pemain (lib/game2p.js) disembunyikan.
 
 ## Menu
 - Teks di lib/menu.js (SECTIONS, menuFull, menuSection, menuKeys). !menu kirim assets/menu.png dengan teks sebagai caption.
@@ -27,7 +26,7 @@
 
 ## Penjadwal dan pemantau
 - lib/scheduler.js: startScheduler(getSock) sekali saat WA tersambung. Pengingat tiap 15 detik. Cek RAM tiap 60 detik. Backup harian jam BACKUP_HOUR WIB.
-- Backup (backupData): users.json, settings.json, reminders.json, audit.log, coin.json ke backup/. auth/ tidak ikut.
+- Backup (backupData): users.json, settings.json, reminders.json, audit.log ke backup/. auth/ tidak ikut.
 - lib/monitor.js: panelText() untuk !panel. Batas di config.js (RAM 1024 MB, disk 3072 MB).
 
 ## Fitur khusus
@@ -39,10 +38,9 @@
 - Update yt-dlp: curl ulang ke releases/latest/download/yt-dlp_linux, chmod 755 bin/yt-dlp.
 - Endpoint gagal dari panel: api.quotable.io, api.open-notify.org, Jikan, worldtimeapi, official-joke-api. is.gd diblokir, pakai TinyURL.
 - Baileys tidak resmi: nomor bisa dibatasi WhatsApp kalau terlalu banyak pesan.
-- State di memori (limit, pending !ya, tempmail, novel, anti-spam, cooldown) reset saat restart. Saldo Botcoin, hak akses, pengingat, menfess aman di file JSON.
+- State di memori (limit, pending !ya, tempmail, novel, anti-spam, cooldown) reset saat restart. Hak akses, pengingat, menfess aman di file JSON.
 - reminders.json dan backup/ belum di-ignore di GitHub (keputusan pengguna).
-- Belum diuji dari WhatsApp: stiker, meme, vn, downloader, tempmail, tag AI, novel, !panel, !ingatkan, anti-spam, backupdata, !menu, botcoin, sapa, berita, menfess.
+- Belum diuji dari WhatsApp: stiker, meme, vn, downloader, tempmail, tag AI, novel, !panel, !ingatkan, anti-spam, backupdata, !menu, sapa, berita, menfess.
 - Menfess sekarang bisa kirim foto dan video (maks 16 MB) dengan teks sebagai caption, dari pesan sendiri atau reply media. Diambil dari lib/media.js (findMedia, downloadMedia).
-- Stiker acak realtime (lib/stikerRandom.js, pengaturan STIKER_RANDOM): kalau user membalas pesan bot dengan stiker, bot balas stiker acak (bentuk dan warna acak, dibuat saat itu). Dicek di handler lewat isStickerReplyToBot. Hanya user terdaftar atau owner.
-- Balasan stiker: kalau user membalas pesan bot dengan stiker, bot balas stiker brat berisi kalimat sindiran acak (lib/stikerRandom.js, daftar ROAST.lines, pakai makeBrat). Hanya user terdaftar atau owner.
+- Balasan stiker: kalau user membalas pesan bot dengan stiker, bot balas stiker brat berisi kalimat sindiran acak (lib/stikerRandom.js, daftar ROAST.lines, pakai makeBrat). Dicek di handler lewat isStickerReplyToBot. Hanya user terdaftar atau owner.
 - Blokir menfess oleh owner: !menfessban <nomor> dan !menfessunban <nomor> (handler, OWNER_CMDS, bukan bisa diberikan ke admin). Daftar di menfess.json field banned. Pengguna yang diblokir dibalas "*Maaf ya, fitur menfess sudah gak bisa lagi kamu pakai.. #move-on*" untuk !menfess dan !balas. Fungsi menfessBan dan menfessUnban di lib/menfess.js.
