@@ -35,6 +35,7 @@ import { menuFull, menuSection, menuKeys } from './lib/menu.js';
 import { setGroup, listGroups, pesanSapa, sendSapa, kirimSapa } from './lib/sapa.js';
 import { beritaHangat } from './lib/berita.js';
 import { menfess, balasMenfess, menfessBan, menfessUnban } from './lib/menfess.js';
+import { getTban, setTban, delTban, listTban, parseDuration, fmtDuration } from './lib/tban.js';
 
 import { askAi } from './lib/ai.js';
 
@@ -42,7 +43,7 @@ const num = (id = '') => id.split('@')[0].split(':')[0];
 const isOwner = (id) => ownerInRegistry(id) || config.owners.includes(num(id));
 
 // Hak akses: owner penuh, admin hanya perintah yang diizinkan owner (!izin), user biasa tidak kena perintah ini
-const OWNER_CMDS = ['user', 'status', 'statistik', 'broadcast', 'ban', 'unban', 'mode', 'eval', 'admin', 'izin', 'log', 'maintenance', 'cooldown', 'evalkunci', 'panel', 'backupdata', 'sapa', 'kirimsapa', 'menfessban', 'menfessunban'];
+const OWNER_CMDS = ['user', 'status', 'statistik', 'broadcast', 'ban', 'unban', 'tban', 'mode', 'eval', 'admin', 'izin', 'log', 'maintenance', 'cooldown', 'evalkunci', 'panel', 'backupdata', 'sapa', 'kirimsapa', 'menfessban', 'menfessunban'];
 const GRANTABLE = ['user', 'status', 'statistik', 'broadcast', 'ban', 'unban', 'mode', 'log', 'maintenance', 'cooldown'];
 // Aksi berbahaya minta konfirmasi lewat !ya dalam 30 detik
 const isDanger = (cmd, args) => ['broadcast', 'ban', 'unban'].includes(cmd) || (cmd === 'user' && args.startsWith('del'));
@@ -199,6 +200,13 @@ export async function handle(sock, msg) {
   const admin = !owner && isAdmin(who);
   const role = owner ? 'owner' : admin ? 'admin' : 'user';
   if (!owner && isBanned(who)) return;
+  if (!owner) {
+    const tb = getTban(who);
+    if (tb) {
+      if (isCmd) await reply(sock, jid, msg, { text: `Kamu sedang terkena *temporary banned* selama ${tb.label}, *dikarenakan* ${tb.reason}! harap tunggu hingga masa banned selesai.` });
+      return;
+    }
+  }
   if (!owner && !admin && getSettings().mode === 'self') return;
   if (!owner && !admin && getSettings().maintenance) {
     if (isCmd) await reply(sock, jid, msg, { text: 'Bot sedang maintenance. Coba lagi nanti.' });
@@ -216,10 +224,13 @@ export async function handle(sock, msg) {
     if (cmd === 'daftar') {
       if (owner) return reply(sock, jid, msg, { text: 'Nomor owner tidak perlu didaftarkan.' });
       if (isRegistered(who)) return reply(sock, jid, msg, { text: 'Kamu sudah terdaftar.' });
-      const data = parseRegister(args);
-      if (!data) return reply(sock, jid, msg, { text: `Format salah. Contoh:\n${config.prefix}daftar Budi Santoso | 081234567890` });
-      registerUser(who, data);
-      return reply(sock, jid, msg, { text: `Pendaftaran berhasil, ${data.name}. Ketik ${config.prefix}menu untuk mulai.` });
+      // Nomor diambil otomatis dari pengirim; user cukup isi nama
+      const name = args.trim();
+      if (name.length < 2 || name.length > 40) return reply(sock, jid, msg, { text: `Format salah. Contoh:\n${config.prefix}daftar Budi Santoso` });
+      const phone = normalizePhone(who);
+      if (!phone) return reply(sock, jid, msg, { text: 'Nomor kamu tidak terbaca. Coba lagi nanti.' });
+      registerUser(who, { name, phone });
+      return reply(sock, jid, msg, { text: `Pendaftaran berhasil, ${name}. Ketik ${config.prefix}menu untuk mulai.` });
     }
     // Tag bot dari pengguna yang belum daftar diabaikan diam-diam (agar grup tidak penuh pesan)
     if (stickerReply) {
@@ -232,7 +243,7 @@ export async function handle(sock, msg) {
       return aiAnswer(sock, jid, msg, who, owner || admin, body);
     }
     if (!owner && !isRegistered(who)) {
-      return reply(sock, jid, msg, { text: `Kamu belum terdaftar. Daftar dulu dengan:\n${config.prefix}daftar Nama | 081234567890` });
+      return reply(sock, jid, msg, { text: `Kamu belum terdaftar. Daftar dulu dengan:\n${config.prefix}daftar Nama` });
     }
 
     // Cooldown 5 detik untuk perintah apa pun, lalu batas harian. Owner tidak kena keduanya.
@@ -315,9 +326,18 @@ export async function handle(sock, msg) {
       }
 
       case 'ping': {
-        const t = Date.now();
-        await reply(sock, jid, msg, { text: 'pong' });
-        return reply(sock, jid, msg, { text: `🏓 Latency: ${Date.now() - t} ms` });
+        // Kirim 5 pesan; tiap pesan memakai waktu kirim pesan sebelumnya.
+        // Pesan pertama memakai waktu query ke server WA (onWhatsApp) sebagai awal.
+        let last;
+        const t0 = Date.now();
+        await sock.onWhatsApp(jid).catch(() => {});
+        last = Date.now() - t0;
+        for (let i = 0; i < 5; i++) {
+          const t = Date.now();
+          await reply(sock, jid, msg, { text: `🏓 Latency: ${last} ms` });
+          last = Date.now() - t;
+        }
+        return;
       }
 
       case 'info':
@@ -609,6 +629,30 @@ export async function handle(sock, msg) {
           await new Promise((r) => setTimeout(r, 1500)); // jeda agar tidak kena limit
         }
         return reply(sock, jid, msg, { text: `Broadcast terkirim ke ${ok} dari ${targets.length} pengguna.` });
+      }
+
+      case 'tban': {
+        if (!canUse(cmd, role)) return;
+        const tbanUsage = `Format: ${config.prefix}tban <nomor> | <durasi> | <alasan>\nContoh: ${config.prefix}tban 081234567890 | 2h | spam\nDurasi: 30m, 2h, 1d (atau 30 menit, 2 jam, 1 hari)\n${config.prefix}tban list\n${config.prefix}tban del <nomor>`;
+        if (args.toLowerCase() === 'list') {
+          const rows = listTban();
+          if (!rows.length) return reply(sock, jid, msg, { text: 'Tidak ada temporary ban yang aktif.' });
+          return reply(sock, jid, msg, { text: `*Temporary ban aktif (${rows.length})*\n` + rows.map((r, i) => `${i + 1}. ${r.phone} - sisa ${fmtDuration(r.until - Date.now())} - ${r.reason}`).join('\n') });
+        }
+        if (/^del\s+/i.test(args)) {
+          const phone = normalizePhone(args.replace(/^del\s+/i, ''));
+          if (!phone) return reply(sock, jid, msg, { text: tbanUsage });
+          return reply(sock, jid, msg, { text: delTban(phone) ? `${phone} tban dibuka.` : `${phone} tidak sedang kena tban.` });
+        }
+        const [rawNum = '', rawTime = '', ...rest] = args.split('|').map((s) => s.trim());
+        const reason = rest.join(' | ').trim();
+        const phone = normalizePhone(rawNum);
+        const ms = parseDuration(rawTime);
+        if (!phone || !ms || !reason) return reply(sock, jid, msg, { text: tbanUsage });
+        if (isOwner(phone)) return reply(sock, jid, msg, { text: 'Owner tidak bisa di-tban.' });
+        const label = fmtDuration(ms);
+        setTban(phone, { ms, label, reason });
+        return reply(sock, jid, msg, { text: `${phone} kena temporary banned selama ${label}, alasan: ${reason}.` });
       }
 
       case 'ban':
