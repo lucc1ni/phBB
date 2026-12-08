@@ -13,6 +13,8 @@ import { createMailbox, currentAddress, listInbox, readMessage } from './lib/tem
 import { toVoiceNote } from './lib/audio.js';
 import { makeMeme } from './lib/meme.js';
 import { pokemonCmd } from './lib/pokemon.js';
+import { saCmd } from './lib/sa.js';
+import { ssCmd } from './lib/ss.js';
 import { HOSTS, extractUrl, hostAllowed, download, searchAudio } from './lib/downloader.js';
 import { isOwner as ownerInRegistry, isRegistered, registerUser, parseRegister, normalizePhone, listUsers, removeUser } from './registry.js';
 import { statfs, readFile } from 'node:fs/promises';
@@ -333,6 +335,12 @@ export async function handle(sock, msg) {
       case 'pokemon':
       case 'poke':
         return pokemonCmd(sock, jid, who, args, msg);
+
+      case 'sa':
+        return saCmd(sock, jid, msg);
+
+      case 'ss':
+        return ssCmd(sock, jid, msg);
 
       case 'vbrat': {
         const raw = args || quotedTextOf(msg);
